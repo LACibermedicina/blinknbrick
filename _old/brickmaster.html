@@ -1,0 +1,156 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>BrickMaster – Construtor de LEGO</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#dcebff;--bg2:#fff;--ink:#1d2b3a;--mut:#5b6b7c;--ac:#ff5a5f;--bd:#c2d4ee;--ok:#1fa35b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111a28;--bg2:#1b2636;--ink:#eaf1fb;--mut:#9fb0c4;--bd:#2f3e55}}
+:root[data-theme=dark]{--bg:#111a28;--bg2:#1b2636;--ink:#eaf1fb;--mut:#9fb0c4;--bd:#2f3e55}
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{background:var(--bg);color:var(--ink);font:14px/1.4 "Trebuchet MS",system-ui,sans-serif}
+#app{height:100%;display:flex;flex-direction:column}
+#menu{display:flex;gap:6px;padding:6px 8px;overflow-x:auto;background:var(--bg2);border-bottom:2px solid var(--bd)}
+.mi{flex:none;border:0;background:none;color:var(--ink);cursor:pointer;text-align:center;font:600 11px inherit;padding:4px 8px;border-radius:14px}
+.mi:hover{background:var(--bg)}.mi i{display:block;font-style:normal;font-size:26px;animation:bob 2.6s ease-in-out infinite}
+.mi:nth-child(2n) i{animation-delay:.4s}.mi:nth-child(3n) i{animation-delay:.8s}
+@keyframes bob{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-4px) rotate(-6deg)}}
+@keyframes pop{0%{transform:scale(.6)}70%{transform:scale(1.1)}100%{transform:scale(1)}}
+#home{flex:1;overflow:auto;padding:18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:14px;align-content:start}
+.ic{position:relative;text-align:center;cursor:pointer;animation:pop .4s}
+.ic .t{width:84px;height:84px;margin:0 auto 4px;border-radius:24px;display:grid;place-items:center;font-size:44px;box-shadow:inset 0 -8px 0 #0003,0 6px 10px #0003;transition:.2s}
+.ic:hover .t{transform:translateY(-5px) rotate(-4deg)}.ic b{font-size:12px;word-break:break-word}
+.ic .x{position:absolute;top:-4px;right:12px;border:0;background:#0006;color:#fff;border-radius:50%;width:20px;height:20px;cursor:pointer}
+#pj{flex:1;display:none;min-height:0}#pj.on{display:flex}
+#side{width:350px;max-width:100%;background:var(--bg2);border-right:2px solid var(--bd);display:flex;flex-direction:column;min-height:0}
+#tabs{display:flex}#tabs button{flex:1;padding:8px;border:0;background:none;color:var(--ink);font-weight:700;cursor:pointer;border-bottom:3px solid transparent}
+#tabs button.on{border-color:var(--ac)}#body{flex:1;overflow:auto;padding:8px}
+#vw{flex:1;display:flex;flex-direction:column;min-width:0}#cvw{flex:1;position:relative;min-height:200px}
+#cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#tb{display:flex;gap:6px;align-items:center;padding:6px 8px;background:var(--bg2);border-top:2px solid var(--bd);flex-wrap:wrap}
+button.b,.b{border:0;border-radius:12px;background:var(--ac);color:#fff;padding:7px 12px;font:700 13px inherit;cursor:pointer;box-shadow:0 3px 0 #0003}
+button.g{background:#2d7ff9}button.k{background:var(--ok)}button.b:active{transform:translateY(2px);box-shadow:none}
+input,select,textarea{background:var(--bg);color:var(--ink);border:1px solid var(--bd);border-radius:8px;padding:5px;font:inherit}
+.st{border:2px solid var(--bd);border-radius:12px;padding:6px;margin-bottom:6px;font-size:13px}.st.on{border-color:var(--ac);background:#ff5a5f18}
+.st input{width:100%;margin-top:4px}.st .r{display:flex;gap:4px;margin-top:4px}.st .r button{padding:2px 8px}
+.badge{background:#fe8a18;color:#fff;border-radius:8px;padding:1px 6px;font-size:11px;cursor:pointer}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.chips button{border:2px solid var(--bd);background:var(--bg);color:var(--ink);border-radius:10px;padding:3px 7px;cursor:pointer}
+.frm{display:grid;grid-template-columns:1fr 1fr;gap:6px}.frm label{font-size:12px;color:var(--mut)}.frm input,.frm select{width:100%}
+.card{border:2px solid var(--bd);border-radius:12px;padding:6px;margin-bottom:8px}.card svg{width:100%;height:auto;color:var(--ink)}
+#md,#man{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:9;padding:12px}
+.box{background:var(--bg2);border-radius:18px;padding:16px;max-width:620px;width:100%;max-height:92%;overflow:auto}.box textarea{width:100%;height:240px}
+#man{background:var(--bg);align-items:flex-start;overflow:auto;padding:0}.mn{max-width:760px;margin:auto;padding:12px;width:100%}
+.mp{background:var(--bg2);border:3px solid var(--bd);border-radius:20px;padding:14px;margin:12px 0;break-inside:avoid}.mp img{width:100%;border-radius:12px;background:#fff}
+.mp h2{margin:0 0 6px;color:var(--ac)}.cov{text-align:center;font-size:70px}
+@media print{#app,#md{display:none!important}#man{position:static;display:block!important;background:#fff}.nop{display:none}}
+@media(max-width:820px){#pj.on{flex-direction:column-reverse}#side{width:100%;height:42%;border-right:0}}
+</style></head><body><div id="app"><div id="menu"></div><div id="home"></div>
+<div id="pj"><div id="side"><div id="tabs"></div><div id="body"></div></div>
+<div id="vw"><div id="cvw"><canvas id="cv"></canvas></div><div id="tb"></div></div></div></div>
+<div id="md"></div><div id="man"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const COL=[['Vermelho','#d01012'],['Azul','#0055bf'],['Amarelo','#f2cd37'],['Verde','#237841'],['Preto','#1b2a34'],['Branco','#f2f3f2'],['Cinza','#9ba19d'],['Marrom','#6b3f1f'],['Laranja','#fe8a18']];
+const CAT=new Set('b1x1 b1x2 b1x3 b1x4 b2x2 b2x3 b2x4 b2x6 p1x1 p1x2 p1x4 p2x2 p2x4 p2x6'.split(' '));
+let S={ps:[],cur:null,n:0,auto:true,tab:'steps',play:null};
+try{S.ps=JSON.parse(localStorage.getItem('bm')||'[]')}catch(e){}
+const save=()=>{try{localStorage.setItem('bm',JSON.stringify(S.ps))}catch(e){}};
+const P=()=>S.ps.find(p=>p.id==S.cur);
+const B=(w,l,t,x,y,z,c)=>({w,l,t,x,y,z,c,n:''});
+const H=b=>b.t=='b'?9.6:3.2,top=b=>b.y+(b.t=='b'?3:1);
+const key=b=>b.t+Math.min(b.w,b.l)+'x'+Math.max(b.w,b.l);
+const pname=k=>(k[0]=='b'?'Tijolo ':'Placa ')+k.slice(1);
+const FR=['Vamos lá!','Quase mágico!','Mãos à obra, mestre construtor!','Clique! Encaixou!','Que aventura!'];
+const txt=(b,i)=>b.n||`${FR[i%5]} Pegue ${pname(key(b))} ${COL[b.c][0].toLowerCase()} e encaixe na coluna ${b.x+1}, linha ${b.z+1}, camada ${Math.floor(b.y/3)+1}${b.w!=b.l?` (orientação ${b.w}×${b.l})`:''}.`;
+const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+function gen(d){const s=norm(d),a=[];let e='🧱',n='Figura livre';
+ if(/casa|castelo|house/.test(s)){e='🏠';n='Casinha';a.push(B(8,8,'p',0,0,0,3));for(let k=0;k<3;k++){const y=1+3*k,c=k==1?5:2;a.push(B(4,1,'b',1,y,1,c),B(1,4,'b',5,y,1,c),B(4,1,'b',2,y,5,c),B(1,4,'b',1,y,2,c))}a.push(B(7,7,'p',0,10,0,0),B(5,5,'p',1,11,1,0),B(3,3,'p',2,12,2,0),B(1,1,'b',3,13,3,2))}
+ else if(/carro|car|auto/.test(s)){e='🚗';n='Carrinho';[[-1,1],[4,1],[-1,5],[4,5]].forEach(q=>a.push(B(1,2,'b',q[0]+1,0,q[1],4)));a.push(B(4,8,'p',1,3,0,6),B(4,8,'b',1,4,0,0),B(4,3,'b',1,7,2,1),B(4,3,'p',1,10,2,0),B(1,1,'p',1,7,0,2),B(1,1,'p',4,7,0,2))}
+ else if(/robo|robot|personagem|boneco/.test(s)){e='🤖';n='Robozinho';a.push(B(2,2,'b',1,0,1,6),B(2,2,'b',3,0,1,6),B(4,2,'p',1,3,1,4),B(4,2,'b',1,4,1,1),B(4,2,'b',1,7,1,1),B(1,2,'b',0,4,1,6),B(1,2,'b',5,4,1,6),B(2,2,'b',2,10,1,2),B(1,1,'p',2,13,1,0),B(1,1,'p',3,13,1,0),B(1,1,'b',2,14,1,0))}
+ else if(/arvore|tree|planta/.test(s)){e='🌳';n='Árvore';for(let k=0;k<3;k++)a.push(B(2,2,'b',2,3*k,2,7));a.push(B(6,6,'p',0,9,0,3),B(4,4,'p',1,10,1,3),B(2,2,'b',2,11,2,3))}
+ else if(/torre|tower|predio/.test(s)){e='🗼';n='Torre colorida';for(let k=0;k<8;k++)a.push(B(2,2,'b',0,3*k,0,k%9));a.push(B(1,1,'p',0,24,0,2))}
+ else{a.push(B(6,6,'b',0,0,0,1),B(4,4,'b',1,3,1,2),B(2,2,'b',2,6,2,0),B(1,1,'p',2,9,2,5))}
+ return{id:Date.now()+'',name:n,desc:d,emo:e,bricks:a}}
+/* ---------- 3D ---------- */
+let R,SC,CAM,G,meshes=[],cam={th:.8,ph:1.15,d:260,t:new THREE.Vector3()},anim=null,sz='';
+const STUD=new THREE.CylinderGeometry(2.4,2.4,1.7,16);
+function mk(b){const g=new THREE.Group(),h=H(b),W=b.w*8,L=b.l*8,miss=!CAT.has(key(b));
+ const m=new THREE.MeshStandardMaterial({color:COL[b.c][1],roughness:.35,metalness:.05}),bg=new THREE.BoxGeometry(W-.2,h,L-.2);
+ g.add(new THREE.Mesh(bg,m));g.add(new THREE.LineSegments(new THREE.EdgesGeometry(bg),new THREE.LineBasicMaterial({color:miss?0xfe8a18:0x000000,transparent:true,opacity:miss?1:.35})));
+ for(let i=0;i<b.w;i++)for(let j=0;j<b.l;j++){const s=new THREE.Mesh(STUD,m);s.position.set(i*8+4-W/2,h/2+.85,j*8+4-L/2);g.add(s)}
+ g.position.set(b.x*8+W/2,b.y*3.2+h/2,b.z*8+L/2);g.userData.y=g.position.y;g.userData.m=m;return g}
+function init3(){if(R)return;const cv=$('#cv');R=new THREE.WebGLRenderer({canvas:cv,antialias:true,preserveDrawingBuffer:true,alpha:true});SC=new THREE.Scene();CAM=new THREE.PerspectiveCamera(40,1,1,4000);
+ SC.add(new THREE.HemisphereLight(0xffffff,0x8899aa,.95));const d=new THREE.DirectionalLight(0xffffff,.8);d.position.set(100,200,120);SC.add(d);G=new THREE.Group();SC.add(G);
+ let dr=null;cv.onpointerdown=e=>{dr=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId);cv.style.cursor='grabbing'};cv.onpointerup=()=>{dr=null;cv.style.cursor='grab'};
+ cv.onpointermove=e=>{if(!dr)return;cam.th-=(e.clientX-dr[0])*.01;cam.ph=Math.min(3,Math.max(.15,cam.ph-(e.clientY-dr[1])*.01));dr=[e.clientX,e.clientY]};
+ cv.onwheel=e=>{e.preventDefault();cam.d*=e.deltaY>0?1.08:.92};loop()}
+function build(){init3();G.clear();meshes=[];const p=P();let mx=[1,1,1],mn=[0,0,0];
+ p.bricks.forEach(b=>{const m=mk(b);G.add(m);meshes.push(m);mx=[Math.max(mx[0],(b.x+b.w)*8),Math.max(mx[1],top(b)*3.2),Math.max(mx[2],(b.z+b.l)*8)]});
+ const gr=new THREE.GridHelper(Math.max(mx[0],mx[2])*2+40,Math.ceil(Math.max(mx[0],mx[2])/4+5),0x8899aa,0xaabbcc);gr.position.set(mx[0]/2,-.1,mx[2]/2);G.add(gr);
+ cam.t.set(mx[0]/2,mx[1]/2,mx[2]/2);cam.d=Math.max(...mx)*2.4+40;show(Math.min(S.n,p.bricks.length),false)}
+function show(n,an){S.n=n;meshes.forEach((m,i)=>{m.visible=i<n;m.userData.m.emissive.setHex(i==n-1?0x3a3300:0)});if(an&&n>0)anim={i:n-1,t:0};ui()}
+function loop(){requestAnimationFrame(loop);const c=$('#cvw');if(!c)return;const k=c.clientWidth+'x'+c.clientHeight;if(k!=sz&&c.clientWidth){sz=k;R.setSize(c.clientWidth,c.clientHeight,false);CAM.aspect=c.clientWidth/c.clientHeight;CAM.updateProjectionMatrix()}
+ if(S.auto&&!anim)cam.th+=.006;if(anim){anim.t+=.045;const m=meshes[anim.i],e=Math.min(1,anim.t),q=1-Math.pow(1-e,3);if(m)m.position.y=m.userData.y+(1-q)*80+(e<1?0:0);if(e>=1){if(m)m.position.y=m.userData.y;anim=null}}
+ CAM.position.set(cam.t.x+cam.d*Math.sin(cam.ph)*Math.sin(cam.th),cam.t.y+cam.d*Math.cos(cam.ph),cam.t.z+cam.d*Math.sin(cam.ph)*Math.cos(cam.th));CAM.lookAt(cam.t);R.render(SC,CAM)}
+/* ---------- STL ---------- */
+function stl(w,l,t,tol,ho,name){const h=t=='b'?9.6:3.2,W=w*8-2*tol,L=l*8-2*tol,T=[];
+ const add=(g,x,y,z)=>{g=g.toNonIndexed();const p=g.attributes.position.array;for(let i=0;i<p.length;i+=9)T.push([0,3,6].map(o=>[p[i+o]+x,p[i+o+1]+y,p[i+o+2]+z]))};
+ if(ho){const th=1.5,tt=1,hh=h-tt;add(new THREE.BoxGeometry(W,tt,L),0,h-tt/2,0);add(new THREE.BoxGeometry(W,hh,th),0,hh/2,-(L-th)/2);add(new THREE.BoxGeometry(W,hh,th),0,hh/2,(L-th)/2);
+  [-1,1].forEach(s=>add(new THREE.BoxGeometry(th,hh,L-2*th),s*(W-th)/2,hh/2,0))}else add(new THREE.BoxGeometry(W,h,L),0,h/2,0);
+ for(let i=0;i<w;i++)for(let j=0;j<l;j++)add(new THREE.CylinderGeometry(2.4,2.4,1.7,32),i*8+4-w*4,h+.85,j*8+4-l*4);
+ const f=v=>v.map(n=>n.toFixed(3)).join(' '),Z=v=>[v[0],-v[2],v[1]];let o='solid '+name+'\n';
+ T.forEach(([a,b,c])=>{a=Z(a);b=Z(b);c=Z(c);const u=b.map((v,i)=>v-a[i]),v=c.map((q,i)=>q-a[i]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],m=Math.hypot(...n)||1;
+  o+=`facet normal ${f(n.map(q=>q/m))}\n outer loop\n  vertex ${f(a)}\n  vertex ${f(b)}\n  vertex ${f(c)}\n endloop\nendfacet\n`});return o+'endsolid '+name+'\n'}
+function dl(txt,fn){try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain'}));a.download=fn;a.click()}catch(e){}}
+function stlDlg(w,l,t,tol,ho){const nm=`${pname(t+Math.min(w,l)+'x'+Math.max(w,l)).replace(' ','_')}`,s=stl(w,l,t,tol,ho,nm);window._s=s;window._n=nm+'.stl';
+ modal(`<h2>🖨️ STL: ${nm.replace('_',' ')}</h2><p>Arquivo ASCII (Z para cima, mm). Tolerância ${tol} mm por lado${ho?', peça oca (parede 1,5 mm, topo 1 mm)':', peça maciça'}. Se o download direto não funcionar aqui, copie o texto e salve como <b>${nm}.stl</b>. Valide no fatiador (Cura/PrusaSlicer) e teste o encaixe.</p><textarea readonly onclick="this.select()">${s}</textarea><div class="r"><button class="b k" onclick="dl(_s,_n)">⬇️ Baixar .stl</button> `)}
+/* ---------- desenho técnico ---------- */
+function tech(w,l,t){const lo=Math.min(w,l),hi=Math.max(w,l),U=16,pw=hi*U,ph=lo*U,h=t=='b'?9.6:3.2,sh=h/8*U,Wd=pw+90,Ht=ph+sh+84;let s=`<svg viewBox="0 0 ${Wd} ${Ht}" font-size="10" fill="currentColor" stroke="currentColor" stroke-width="1.2"><text x="30" y="12" stroke="none">Vista superior</text><text x="${30+pw/2-20}" y="26" stroke="none">${hi*8} mm</text><rect x="30" y="30" width="${pw}" height="${ph}" fill="none" stroke-width="2"/>`;
+ for(let i=0;i<lo;i++)for(let j=0;j<hi;j++)s+=`<circle cx="${30+U/2+j*U}" cy="${30+U/2+i*U}" r="${U*.3}" fill="none"/>`;
+ s+=`<text x="${pw+36}" y="${30+ph/2}" stroke="none">${lo*8} mm</text><text x="30" y="${ph+52}" stroke="none">Vista lateral</text>`;
+ const y0=ph+60;for(let j=0;j<hi;j++)s+=`<rect x="${30+j*U+U*.2}" y="${y0-1.7/8*U}" width="${U*.6}" height="${1.7/8*U}" fill="none"/>`;
+ return s+`<rect x="30" y="${y0}" width="${pw}" height="${sh}" fill="none" stroke-width="2"/><text x="${pw+36}" y="${y0+sh/2+3}" stroke="none">${h} mm</text><text x="30" y="${y0+sh+14}" stroke="none">Pino Ø4,8 × 1,7 mm · passo 8 mm</text></svg>`}
+/* ---------- UI ---------- */
+const MN=[['🆕','Novo','new'],['🖥️','Desktop','home'],['🪜','Passos','steps'],['🧩','Peças','parts'],['🛠️','Peça custom','parts'],['📐','Técnico','tech'],['🎬','Animação 3D','anim'],['📘','Manual','man'],['📚','Fontes','src'],['❓','Ajuda','help']];
+$('#menu').innerHTML=MN.map(m=>`<button class="mi" data-a="${m[2]}"><i>${m[0]}</i>${m[1]}</button>`).join('');
+$('#menu').onclick=e=>{const a=e.target.closest('[data-a]');a&&go(a.dataset.a)};
+function modal(h){$('#md').innerHTML=`<div class="box">${h}<div class="r" style="margin-top:8px"><button class="b g" onclick="$('#md').style.display='none'">Fechar</button></div></div>`;$('#md').style.display='flex'}
+function go(a){if(a=='new')return newDlg();if(a=='home')return home();if(a=='src')return src();if(a=='help')return help();
+ if(!P())return modal('<h3>Abra ou crie um projeto primeiro 🧱</h3>');
+ if(a=='man')return manual();if(a=='anim'){S.auto=true;play(true);return}tab(a)}
+function newDlg(){modal(`<h2>✨ O que vamos construir?</h2><p>Descreva sua figura (ex.: “um robô amigo”, “casa com telhado vermelho”, “carro de corrida”, “torre”, “árvore”). O app monta a base com o acervo LEGO e você ajusta depois.</p><textarea id="dsc" style="height:80px;width:100%" placeholder="Descreva o objetivo…"></textarea><div class="r" style="margin-top:8px"><button class="b" onclick="mkP()">🚀 Gerar projeto</button></div>`)}
+function mkP(){const p=gen($('#dsc').value||'figura livre');S.ps.push(p);save();$('#md').style.display='none';open_(p.id)}
+function home(){S.cur=null;S.play&&clearInterval(S.play);$('#pj').classList.remove('on');const h=$('#home');h.style.display='grid';
+ h.innerHTML=`<div class="ic" data-a="new"><div class="t" style="background:#ff5a5f">➕</div><b>Novo projeto</b></div><div class="ic" data-a="help"><div class="t" style="background:#2d7ff9">❓</div><b>Como usar</b></div><div class="ic" data-a="src"><div class="t" style="background:#1fa35b">📚</div><b>Fontes</b></div>`+
+ S.ps.map(p=>`<div class="ic" data-o="${p.id}"><button class="x" data-d="${p.id}">✕</button><div class="t" style="background:${COL[p.bricks[0]?.c||1][1]}">${p.emo}</div><b>${p.name}</b></div>`).join('')}
+$('#home').onclick=e=>{const d=e.target.closest('[data-d]');if(d){if(confirm('Excluir projeto?')){S.ps=S.ps.filter(p=>p.id!=d.dataset.d);save();home()}return}const o=e.target.closest('[data-o]');if(o)return open_(o.dataset.o);const a=e.target.closest('[data-a]');a&&go(a.dataset.a)};
+function open_(id){S.cur=id;S.n=P().bricks.length;S.tab='steps';$('#home').style.display='none';$('#pj').classList.add('on');init3();build();tab('steps')}
+function tab(t){S.tab=t;$('#tabs').innerHTML=[['steps','🪜 Passos'],['parts','🧩 Peças'],['tech','📐 Técnico']].map(x=>`<button data-t="${x[0]}" class="${x[0]==t?'on':''}">${x[1]}</button>`).join('');$('#tabs').onclick=e=>{const b=e.target.closest('[data-t]');b&&tab(b.dataset.t)};render()}
+function ui(){const p=P();if(!p)return;$('#tb').innerHTML=`<input id="pn" value="${p.name}" style="width:130px"><button class="b g" data-c="0">⏮</button><button class="b g" data-c="-">◀</button><b>${S.n}/${p.bricks.length}</b><button class="b g" data-c="+">▶</button><button class="b g" data-c="e">⏭</button><button class="b k" data-c="p">${S.play?'⏸ Pausar':'▶️ Animar'}</button><button class="b" data-c="r">🔄 ${S.auto?'Girando':'Parado'}</button>`;
+ $('#pn').onchange=e=>{p.name=e.target.value;save()};if(S.tab=='steps')render()}
+$('#tb').onclick=e=>{const c=e.target.closest('[data-c]')?.dataset.c,p=P();if(!c)return;const N=p.bricks.length;
+ if(c=='0')show(0,0);if(c=='-')show(Math.max(0,S.n-1),0);if(c=='+')show(Math.min(N,S.n+1),1);if(c=='e')show(N,0);if(c=='r'){S.auto=!S.auto;ui()}if(c=='p')play()};
+function play(fromStart){const p=P();if(S.play){clearInterval(S.play);S.play=null;return ui()}if(fromStart||S.n>=p.bricks.length)show(0,0);
+ S.play=setInterval(()=>{if(S.n>=p.bricks.length){clearInterval(S.play);S.play=null;return ui()}show(S.n+1,1)},1100);ui()}
+function render(){const p=P(),b=$('#body');if(!p)return;
+ if(S.tab=='steps')b.innerHTML=`<p style="color:var(--mut);margin:2px 0 8px">${p.emo} <b>${p.desc||p.name}</b></p>`+p.bricks.map((x,i)=>`<div class="st ${i==S.n-1?'on':''}" data-i="${i}"><b>Passo ${i+1}</b> ${CAT.has(key(x))?'':`<span class="badge" data-stl="${i}">🖨️ imprimir STL</span>`}<br>${txt(x,i)}<input data-n="${i}" placeholder="✏️ Detalhar / alterar instrução…" value="${x.n.replace(/"/g,'&quot;')}"><div class="r"><button class="b g" data-m="up${i}">▲</button><button class="b g" data-m="dn${i}">▼</button><button class="b" data-m="rm${i}">🗑</button></div></div>`).join('');
+ if(S.tab=='parts'){const mt=p.bricks.reduce((m,x)=>Math.max(m,top(x)),0);b.innerHTML=`<b>Acervo LEGO</b><div class="chips">${[...CAT].map(k=>`<button data-k="${k}">${pname(k)}</button>`).join('')}</div><b>Adicionar / peça custom</b><p style="color:var(--mut);margin:2px 0">Tamanhos fora do acervo ficam marcados em laranja e geram STL.</p><div class="frm"><label>Largura (pinos)<input id="fw" type="number" min="1" max="16" value="2"></label><label>Comprimento<input id="fl" type="number" min="1" max="16" value="2"></label><label>Tipo<select id="ft"><option value="b">Tijolo (9,6 mm)</option><option value="p">Placa (3,2 mm)</option></select></label><label>Cor<select id="fc">${COL.map((c,i)=>`<option value="${i}">${c[0]}</option>`).join('')}</select></label><label>Coluna x<input id="fx" type="number" min="0" value="0"></label><label>Linha z<input id="fz" type="number" min="0" value="0"></label><label>Altura y (placas)<input id="fy" type="number" min="0" value="${mt}"></label><label>Tolerância mm<input id="ftol" type="number" step=".05" value=".1"></label><label><input id="fho" type="checkbox" style="width:auto"> Oca (economiza filamento)</label></div><div class="r" style="margin-top:8px;display:flex;gap:6px"><button class="b k" data-f="add">➕ Adicionar ao projeto</button><button class="b g" data-f="stl">🖨️ Gerar STL</button></div>`}
+ if(S.tab=='tech'){const q={};p.bricks.forEach(x=>q[key(x)]=(q[key(x)]||0)+1);b.innerHTML=Object.keys(q).map(k=>`<div class="card"><b>${pname(k)}</b> × ${q[k]} ${CAT.has(k)?'✅ no acervo':'<span class="badge">🖨️ imprimir</span>'}${tech(+k[1],+k.slice(3),k[0])}</div>`).join('')}}
+$('#body').onclick=e=>{const p=P(),t=e.target;let a;
+ if(a=t.closest('[data-stl]')){const x=p.bricks[+a.dataset.stl];return stlDlg(x.w,x.l,x.t,.1,false)}
+ if(a=t.closest('[data-m]')){const m=a.dataset.m,i=+m.slice(2);if(m[0]=='r'){p.bricks.splice(i,1);S.n=Math.min(S.n,p.bricks.length)}else{const j=m[0]=='u'?i-1:i+1;if(j>=0&&j<p.bricks.length)[p.bricks[i],p.bricks[j]]=[p.bricks[j],p.bricks[i]]}save();build();return render()}
+ if(a=t.closest('[data-k]')){const k=a.dataset.k;fw.value=k[1];fl.value=k.slice(3);ft.value=k[0];return}
+ if(a=t.closest('[data-f]')){const w=+fw.value,l=+fl.value,tt=ft.value;if(a.dataset.f=='stl')return stlDlg(w,l,tt,+ftol.value,fho.checked);
+  p.bricks.push(B(w,l,tt,+fx.value,+fy.value,+fz.value,+fc.value));S.n=p.bricks.length;save();build();return render()}
+ if(a=t.closest('[data-i]')&&!t.matches('input'))show(+a.dataset.i+1,1)};
+$('#body').onchange=e=>{const i=e.target.dataset.n;if(i!=null){P().bricks[+i].n=e.target.value;save();render()}};
+function src(){modal(`<h2>📚 Bibliografia e fontes</h2><ul><li><b>LDraw.org – Official Part Library / LDraw Specs</b>: 1 LDU = 0,4 mm; passo de pino 20 LDU (8 mm); tijolo 24 LDU (9,6 mm); placa 8 LDU (3,2 mm).</li><li><b>Dimensões do pino</b>: Ø4,8 mm × 1,7 mm de altura (documentação de comunidade LDraw/Rebrickable).</li><li><b>Rebrickable e BrickLink</b>: catálogos de peças e cores (referência para expandir o acervo via API/CSV).</li><li><b>Formato STL ASCII</b>: especificação 3D Systems (facet normal / outer loop / vertex).</li><li><b>Impressão FDM</b>: folga típica de 0,1–0,2 mm por lado para encaixe por fricção; calibre no seu equipamento.</li><li><b>three.js r128</b>: renderização 3D.</li></ul><p style="color:var(--mut)">Este app funciona offline com um acervo embutido de 14 peças básicas; peças impressas são aproximações (sem tubos internos) e não são licenciadas LEGO®. LEGO® é marca do LEGO Group.</p>`)}
+function help(){modal(`<h2>❓ Como usar o BrickMaster</h2><ol><li><b>Novo projeto</b> (🆕): descreva a figura (robô, casa, carro, árvore, torre…). Um ícone do projeto aparece no <b>Desktop</b> 🖥️.</li><li>Clique no ícone para <b>abrir</b>. Arraste no 3D para girar e use a roda para zoom.</li><li><b>🪜 Passos</b>: toque num passo para vê-lo encaixar. Escreva em “Detalhar/alterar” para personalizar, e use ▲ ▼ 🗑 para reordenar/apagar.</li><li><b>🧩 Peças</b>: escolha do acervo ou digite medidas novas; defina posição e cor e adicione. Peças fora do acervo ficam <span class="badge">laranja</span>.</li><li><b>🛠️ Peça custom</b>: na mesma aba, ajuste tolerância/oca e toque em <b>Gerar STL</b> para imprimir em 3D.</li><li><b>📐 Técnico</b>: desenho detalhado (vistas superior e lateral, medidas em mm) e quantidades.</li><li><b>🎬 Animação 3D</b>: reproduz a montagem inteira girando.</li><li><b>📘 Manual</b>: gera o manual ilustrado passo a passo; use <b>Exportar → PDF</b> do artefato para salvar.</li></ol>`)}
+function manual(){const p=P(),keep=S.n,c=$('#cv'),W=c.width,Hh=c.height,o=document.createElement('canvas');o.width=520;o.height=Math.round(520*Hh/W);const x=o.getContext('2d'),oa=S.auto;S.auto=false;anim=null;const ic=[];
+ meshes.forEach(m=>m.position.y=m.userData.y);
+ p.bricks.forEach((b,i)=>{show(i+1,0);R.render(SC,CAM);x.fillStyle='#fff';x.fillRect(0,0,o.width,o.height);x.drawImage(c,0,0,o.width,o.height);ic.push(o.toDataURL('image/jpeg',.7))});
+ S.auto=oa;show(keep,0);const q={};p.bricks.forEach(b=>q[key(b)]=(q[key(b)]||0)+1);
+ $('#man').innerHTML=`<div class="mn"><div class="nop" style="display:flex;gap:6px"><button class="b" onclick="$('#man').style.display='none'">✖ Fechar</button><button class="b g" onclick="dl(document.querySelector('.mn').outerHTML,'manual.html')">⬇️ Baixar .html</button></div>
+ <div class="mp cov">${p.emo}<h1 style="color:var(--ac);margin:4px">Manual de Montagem: ${p.name}</h1><div style="font-size:16px">${p.desc||''}<br>🧱 ${p.bricks.length} passos · ${Object.keys(q).length} tipos de peça</div></div>
+ <div class="mp"><h2>🧰 Peças necessárias</h2>${Object.keys(q).map(k=>`<div style="display:inline-block;width:48%;vertical-align:top"><b>${pname(k)} × ${q[k]}</b> ${CAT.has(k)?'':'🖨️'}${tech(+k[1],+k.slice(3),k[0])}</div>`).join('')}<p>🖨️ = peça fora do acervo: imprima o STL gerado na aba Peças.</p></div>
+ ${p.bricks.map((b,i)=>`<div class="mp"><h2>Passo ${i+1} de ${p.bricks.length}</h2><img src="${ic[i]}"><p>${txt(b,i)}</p><p>🧩 Peça: <b>${pname(key(b))}</b> · cor <b>${COL[b.c][0]}</b></p></div>`).join('')}
+ <div class="mp cov">🎉<h2>Parabéns, mestre construtor!</h2><div style="font-size:16px">Sua figura está pronta. Que tal inventar um novo projeto?</div></div></div>`;$('#man').style.display='block'}
+home();
+</script></body></html>
