@@ -11,7 +11,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 import agora
 
-VERSION = os.getenv("APP_VERSION", "0.3.1-alpha")
+VERSION = os.getenv("APP_VERSION", "0.4.0-alpha")
 JWT_SECRET = os.environ["JWT_SECRET"]
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").lower()
 ALLOWED_ORIGIN = os.getenv("ALLOWED_ORIGIN", "")
@@ -71,6 +71,7 @@ async def lifespan(_):
         await c.execute(SCHEMA)
         await c.execute(market.SCHEMA)
         await market.seed(c)
+        await catalog.setup(c)
     yield
     await pool.close()
 
@@ -236,7 +237,7 @@ async def export(c=Depends(need("viewer"))):
     prof = profile_out(await pool.fetchrow(PROFILE_SQL, uid))
     pubs = await pool.fetch("SELECT name, visibility, bricks, body, created_at FROM published_projects WHERE owner_id=$1", uid)
     cast = await pool.fetchval("SELECT count(*) FROM votes WHERE user_id=$1", uid)
-    return {"user": dict(u), "profile": prof, "rede_3d": await market.export(uid),
+    return {"user": dict(u), "profile": prof, "rede_3d": await market.export(uid), "montagem": await catalog.export(uid),
             "published_projects": [{**dict(x), "body": json.loads(x["body"])} for x in pubs], "votes_cast": cast, "data": [{"kind": x["kind"], "body": json.loads(x["body"]), "updated_at": x["updated_at"]} for x in d],
             "friends": [dict(x) for x in fr],
             "received_projects": [{**dict(x), "body": json.loads(x["body"])} for x in inbox]}
@@ -495,9 +496,11 @@ async def set_role(uid: int, role: str = Body(..., embed=True), _=Depends(need("
 
 app.include_router(api)
 
-import market  # noqa: E402  (no fim: o módulo usa pool, need e txt daqui)
+import market  # noqa: E402  (no fim: os módulos usam pool, need e txt daqui)
+import catalog  # noqa: E402
 
 app.include_router(market.router)
+app.include_router(catalog.router)
 
 # ---------- WebSocket: chat e presença no vídeo (nada é gravado — minimização LGPD) ----------
 rooms: dict[str, set[WebSocket]] = {}

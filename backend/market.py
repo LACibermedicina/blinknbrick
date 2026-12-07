@@ -49,7 +49,7 @@ def _packs(raw: str) -> dict[str, dict]:
 
 
 PACKS = _packs(os.getenv("CREDIT_PACKS", "20:2000,50:4800,100:9000"))
-PART_KINDS = {"plate", "cylinder", "tube", "brick", "relief", "litho", "cartoon", "silhouette", "stl", "slope_window", "hinge_plate"}
+PART_KINDS = {"plate", "cylinder", "tube", "brick", "relief", "litho", "cartoon", "silhouette", "stl", "slope_window", "hinge_plate", "ldraw"}
 IMG_KINDS = {"relief", "litho", "cartoon", "silhouette"}
 TECHS = {"FDM", "SLA", "SLS", "outra"}
 DELIVERY = {"retirada", "entrega", "correio"}

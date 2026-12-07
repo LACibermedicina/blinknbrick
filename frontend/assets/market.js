@@ -4,7 +4,7 @@
    toast, applyLang e openWin de app.js, BM (bm-core.js), MESH (mesh.js), V3D (view3d.js) e QR (qr.js). */
 const KINDS={plate:['📐','Placa com furos'],cylinder:['⚪','Cilindro'],tube:['⭕','Bucha / tubo'],brick:['🧱','Bloco fora do acervo'],
  relief:['🏔️','Foto em relevo'],litho:['💡','Litofania'],cartoon:['🎨','Cartoon 3D'],silhouette:['✂️','Silhueta'],stl:['📦','STL enviado'],
- slope_window:['🏠','Telhado com janela'],hinge_plate:['🔗','Dobradiça']};
+ slope_window:['🏠','Telhado com janela'],hinge_plate:['🔗','Dobradiça'],ldraw:['🧱','Peça do catálogo (LDraw)']};
 const OSTATUS={requested:['🕓','Aguardando orçamento'],quoted:['💬','Orçamento recebido'],accepted:['🔒','Pago (créditos reservados)'],printing:['🖨️','Imprimindo'],
  ready:['📦','Pronto para entrega'],delivered:['✅','Entregue'],declined:['🚫','Recusado'],cancelled:['✖️','Cancelado']};
 const FIELDS={
@@ -17,7 +17,7 @@ const FIELDS={
  cartoon:[['w','Largura (mm)',10,300,1],['base','Base (mm)',.4,10,.1],['step','Altura por cor (mm)',.2,5,.1]],
  silhouette:[['w','Largura (mm)',10,300,1],['h','Espessura (mm)',.4,50,.1]],
  slope_window:[['tol','Folga do contorno (mm)',0,.3,.05],['winw','Largura da janela (mm)',4,11,.1],['winl','Altura da janela (mm)',3,9,.1]],
- hinge_plate:[['tol','Folga do contorno (mm)',0,.3,.05],['clear','Folga do pino (mm)',.2,.6,.05]],stl:[]};
+ hinge_plate:[['tol','Folga do contorno (mm)',0,.3,.05],['clear','Folga do pino (mm)',.2,.6,.05]],stl:[],ldraw:[]};
 const DRAW_KINDS=['plate','cylinder','tube','brick'],PHOTO_KINDS=['relief','litho','cartoon','silhouette'];
 const PHOTO_MAX={relief:200,litho:220,cartoon:180,silhouette:260};
 
@@ -36,6 +36,7 @@ const P3={
  async stlBuf(id){const r=await fetch('/api/parts/'+id+'/stl',{headers:{Authorization:'Bearer '+LS.get('token')}});if(!r.ok)throw new Error('Não consegui baixar o STL');return r.arrayBuffer()},
  // peça salva → triângulos (STL enviado vem do servidor; as demais são geradas aqui a partir dos parâmetros)
  async tris(part){if(part.kind==='stl')return P3.parseSTL(await P3.stlBuf(part.id));
+  if(part.kind==='ldraw')return CAT.tris(part.params.part,part.params.name);
   const px=part.img?P3.pixels(await P3.img(part.img)):null;return MESH.build(part.kind,part.params||{},px)},
  slug:s=>(String(s||'peca').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'peca'),
  saveSTL(T,name){BM.download(BM.stlBin(T),P3.slug(name)+'.stl','model/stl')},
@@ -77,7 +78,7 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
     <div><h3 class="no-tr" style="margin:0 0 4px">${esc(p.name)}</h3><p class="hint"><span class="no-tr">${k[0]}</span> ${esc(k[1])} · por <span class="no-tr">${p.official?'⭐ ':''}${esc(p.author)}</span></p>
      ${p.descr?`<p class="no-tr">${esc(p.descr)}</p>`:''}<p class="no-tr hint">📏 ${P3.fmt(inf.size)} · ⚖️ ≈ ${inf.grams} g de PLA (20% de preenchimento)</p>
      <div class="bar"><button class="b k" data-p3="stl">⬇️ Baixar STL</button><button class="b" data-p3="order">🖨️ Pedir impressão</button>
-      ${p.kind!=='stl'?'<button class="b g" data-p3="tweak">🛠️ Ajustar e salvar cópia</button>':''}
+      ${p.kind!=='stl'&&p.kind!=='ldraw'?'<button class="b g" data-p3="tweak">🛠️ Ajustar e salvar cópia</button>':''}
       ${p.mine?`<button class="b g" data-p3="vis">${p.visibility==='public'?'🔒 Tornar privada':'🌐 Publicar na base'}</button><button class="b" style="background:#c0392b" data-p3="del">🗑 Excluir</button>`:''}</div>
      <p id="p3m" class="hint"></p></div></div>`;
    v3=V3D.mount($('canvas',pp),T,{color:'#c8c2b4'});C={detail:p};applyLang(pp)}
@@ -129,8 +130,8 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
     preview:V3D.thumb(T,160,'#c8c2b4'),size_mm:i.size,grams:i.grams,visibility:$('#p3v',pp).value};
    const r=await api('/api/parts',{method:'POST',body:JSON.stringify(body)});toast('Peça salva na base!');scope='mine';setTab('base');detail(r.id)}
   catch(x){msg('⚠ '+x.message)}finally{b.isConnected&&(b.disabled=false)}}
- async function readDrawing(){const f=await P3.pick('image/*');if(!f)return;msg('Lendo o desenho com IA… (alguns segundos)');
-  try{const im=await P3.img(await P3.readURL(f)),px=P3.pixels(im,1600),cv=document.createElement('canvas');cv.width=px.width;cv.height=px.height;cv.getContext('2d').putImageData(px,0,0);
+ async function readDrawing(img){let im=img;if(!im){const f=await P3.pick('image/*');if(!f)return;im=await P3.img(await P3.readURL(f))}msg('Lendo as medidas com IA… (alguns segundos)');
+  try{const px=P3.pixels(im,1600),cv=document.createElement('canvas');cv.width=px.width;cv.height=px.height;cv.getContext('2d').putImageData(px,0,0);
    const hint=prompt('Alguma dica sobre o desenho? (opcional: unidade, qual vista, material)')||'';
    const s=await api('/ai/drawing',{method:'POST',body:JSON.stringify({image:cv.toDataURL('image/jpeg',.85),hint})});
    creator({kind:s.shape,params:{...MESH.cleanParams(s.shape,{}),...s.params},name:'Peça do desenho',descr:s.notes||'',vis:'private',opts:{},ai:s})}
@@ -169,6 +170,9 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
  pp.addEventListener('change',e=>{if(e.target.id==='p3s'){scope=e.target.value;list()}});
  pp.addEventListener('keydown',e=>{if(e.target.id==='p3q'&&e.key==='Enter'){q=e.target.value.trim();list()}});
  el.__detail=id=>{setTab('base');detail(id)};
+ // vindos do 📸 Importar por imagem: abre o criador já com a foto, ou lê as medidas da foto com a IA
+ el.__seed=seed=>{setTab('new');kill();creator(seed);if(seed.src)process()};
+ el.__drawing=img=>{setTab('new');readDrawing(img)};
  setTab('base')}
 
 /* ---------- pagamento: mesma integração do APPET (Stripe Checkout em formulário embutido, ou Mercado Pago) ---------- */
@@ -416,6 +420,6 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
  setInterval(poll,60000);setTimeout(poll,4000);
  return{mod,open,show,order,hash}})();
 
-const MARKET_MODULES=[
+(window.EXTRA_MODULES=window.EXTRA_MODULES||[]).push(
  {id:'parts',icon:'🧩',title:'Peças 3D',color:'#16a085',w:820,h:600,render:partsMod},
- {id:'net',icon:'🛰️',title:'Rede 3D',color:'#2c3e50',w:760,h:620,render:b=>NET.mod(b)}];
+ {id:'net',icon:'🛰️',title:'Rede 3D',color:'#2c3e50',w:760,h:620,render:b=>NET.mod(b)});
