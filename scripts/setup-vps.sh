@@ -13,11 +13,20 @@ EXPECT_IP="${EXPECT_IP:-159.223.22.82}"
 APP_DIR="/opt/${PROJETO_NOME}"
 OWNER="${SUDO_USER:-root}"
 REPO_URL="${REPO_URL:-https://github.com/LACibermedicina/blinknbrick.git}"
+# .env do APPET (chaves compartilhadas): o informado, ou o primeiro encontrado nos lugares de costume
+if [ -z "${APPET_ENV_FILE:-}" ]; then
+  for f in /opt/appet/server/.env /opt/appet/.env /srv/appet/server/.env /var/www/appet/server/.env /root/appet/server/.env /home/*/appet/server/.env; do
+    [ -f "$f" ] && grep -q '^STRIPE_SECRET_KEY=' "$f" && { APPET_ENV_FILE="$f"; break; }
+  done
+fi
 APPET_ENV_FILE="${APPET_ENV_FILE:-/opt/appet/server/.env}"
+[ -f "$APPET_ENV_FILE" ] && echo "==> Chaves do APPET em: ${APPET_ENV_FILE}" || echo "==> AVISO: .env do APPET não encontrado (use APPET_ENV_FILE=/caminho/.env)"
 # sem ADMIN_EMAIL, usa o primeiro administrador do APPET
 if [ -z "${ADMIN_EMAIL:-}" ] && [ -f "$APPET_ENV_FILE" ]; then
   ADMIN_EMAIL="$(grep -E '^ADMIN_EMAILS=' "$APPET_ENV_FILE" | tail -1 | cut -d= -f2- | tr -d '"'"'"' ' | cut -d, -f1 || true)"
 fi
+# ainda sem e-mail: pergunta (se houver terminal)
+if [ -z "${ADMIN_EMAIL:-}" ] && [ -r /dev/tty ]; then read -rp "E-mail do administrador do blinknbrick: " ADMIN_EMAIL < /dev/tty; fi
 : "${ADMIN_EMAIL:?defina ADMIN_EMAIL (e-mail da conta de administrador do app)}"
 CERTBOT_EMAIL="${CERTBOT_EMAIL:-$ADMIN_EMAIL}"
 case "$ADMIN_EMAIL$CERTBOT_EMAIL" in *…*|*"..."*) echo "ERRO: troque … pelo seu e-mail de verdade." >&2; exit 1;; esac
