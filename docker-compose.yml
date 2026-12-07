@@ -6,14 +6,13 @@ services:
   proxy:
     image: nginx:1.27-alpine
     restart: unless-stopped
-    ports: ["80:80", "443:443"]
+    # só na interface local, numa porta livre acima de 1000 (APP_PORT no .env); o nginx/Caddy do servidor faz o HTTPS
+    ports: ["127.0.0.1:${APP_PORT:-8090}:80"]
     volumes:
       - ./frontend:/usr/share/nginx/html:ro
       - ./nginx/zones.conf:/etc/nginx/conf.d/00-zones.conf:ro
       - ./nginx/snippets:/etc/nginx/snippets:ro
       - ./runtime/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./runtime/letsencrypt:/etc/letsencrypt:ro
-      - ./runtime/certbot-www:/var/www/certbot:ro
     depends_on:
       api: { condition: service_healthy }
       ai: { condition: service_healthy }
@@ -27,7 +26,7 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       ALLOWED_ORIGIN: ${ALLOWED_ORIGIN:-}
-      APP_VERSION: ${APP_VERSION:-0.4.0-alpha}
+      APP_VERSION: ${APP_VERSION:-0.5.0-alpha}
       PUBLIC_URL: ${PUBLIC_URL:-}
       PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-stripe}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
@@ -80,13 +79,6 @@ services:
       interval: 5s
       retries: 10
     <<: *log
-
-  certbot:
-    image: certbot/certbot
-    profiles: ["tools"]
-    volumes:
-      - ./runtime/letsencrypt:/etc/letsencrypt
-      - ./runtime/certbot-www:/var/www/certbot
 
 volumes:
   pgdata:

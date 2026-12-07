@@ -105,7 +105,7 @@ function dmodal(html){const d=document.createElement('div');d.className='dm';
  const close=()=>d.remove();d.addEventListener('pointerdown',e=>{if(e.target===d)close()});d.addEventListener('click',e=>{if(e.target.closest('[data-x]'))close()});
  d.addEventListener('keydown',e=>e.key==='Escape'&&close());$('#shell').append(d);applyLang(d);(d.querySelector('textarea,input')||d.querySelector('button')).focus();return{el:d,close}}
 
-function newDlg(){const m=dmodal(`<h2>✨ O que vamos construir?</h2><p>Descreva sua figura (ex.: “um robô amigo”, “casa com telhado vermelho”, “carro de corrida”, “torre”, “árvore”). O app monta a base com o acervo LEGO e você ajusta depois.</p><textarea id="dsc" maxlength="300" placeholder="Descreva o objetivo…"></textarea><div class="bar" style="margin-top:8px"><button class="b" data-g="1">🚀 Gerar projeto</button></div>`);
+function newDlg(){const m=dmodal(`<h2>✨ O que vamos construir?</h2><p>Descreva sua figura (ex.: “um robô amigo”, “casa com telhado vermelho”, “carro de corrida”, “torre”, “árvore”). O app monta a base com o acervo padrão de blocos e você ajusta depois.</p><textarea id="dsc" maxlength="300" placeholder="Descreva o objetivo…"></textarea><div class="bar" style="margin-top:8px"><button class="b" data-g="1">🚀 Gerar projeto</button></div>`);
  $('[data-g]',m.el).onclick=()=>{const p=BM.create($('#dsc',m.el).value.trim()||'figura livre');if(!p)return toast('Sem espaço no navegador para salvar o projeto.');
   m.close();changed();flash('p:'+p.id);toast('Projeto criado! Dê duplo clique no ícone para abrir.')}}
 

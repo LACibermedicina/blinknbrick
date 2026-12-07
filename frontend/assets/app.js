@@ -129,7 +129,7 @@ const ME=(()=>{let h=null;return{
  set(p){LS.set('avatar',p.avatar);h&&h.set(p.avatar)},
  reset(){LS.set('avatar',null);h&&h.set(BA.DEF)}}})();
 
-/* ---------- Conta: perfil editável, avatar Brick (minifigura voxel 3D) e dados LGPD ---------- */
+/* ---------- Conta: perfil editável, avatar Brick (personagem voxel 3D de desenho próprio) e dados LGPD ---------- */
 function accMod(el){
  const SW=[['skin','Pele',BA.SKINS,null],['torso','Camisa',BA.COLORS,BA.NAMES],['legs','Calças',BA.COLORS,BA.NAMES],['hatc','Cor do chapéu e dos acessórios',BA.COLORS,BA.NAMES]],
   GR=[['hat','Chapéu',BA.HATS],['face','Rosto',BA.FACES],['acc','Acessório',BA.ACCS],['anim','Animação',BA.ANIMS]],
@@ -148,7 +148,7 @@ function accMod(el){
    <label class="fld"><span>Sobre você</span><textarea data-f="bio" rows="4" maxlength="280" class="no-tr">${esc(P.bio)}</textarea><small class="hint no-tr" id="bc">${P.bio.length}/280</small></label>
    <label class="fld"><span>Cidade e país</span><input data-f="city" maxlength="60" class="no-tr" value="${esc(P.city)}"></label>
    <label class="fld"><span>Site ou portfólio</span><input data-f="website" type="url" maxlength="200" class="no-tr" placeholder="https://…" value="${esc(P.website)}"></label>
-   <label class="fld"><span>Interesses</span><input data-f="interests" class="no-tr" placeholder="LEGO, impressão 3D, robótica" value="${esc(P.interests.join(', '))}"><small class="hint">Separe por vírgula, até 8.</small></label>
+   <label class="fld"><span>Interesses</span><input data-f="interests" class="no-tr" placeholder="blocos de montar, impressão 3D, robótica" value="${esc(P.interests.join(', '))}"><small class="hint">Separe por vírgula, até 8.</small></label>
    <p class="hint">Todos os campos são opcionais. Só você vê estes dados, e você pode exportá-los ou apagá-los quando quiser.</p>`;
   else if(tab==='avatar')pn.innerHTML=`<p class="hint">Arraste o avatar para girar · duplo clique reativa o giro automático.</p>`+
    SW.map(([k,t,l,nm])=>`<h4>${t}</h4><div class="swr">${l.map((c,i)=>`<button class="sw" data-k="${k}" data-v="${c}" style="background:${c}" aria-label="${nm?nm[i]:'Tom '+(i+1)}" title="${nm?nm[i]:'Tom '+(i+1)}" aria-pressed="${P.avatar[k]===c}"></button>`).join('')}</div>`).join('')+

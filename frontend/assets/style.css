@@ -44,8 +44,8 @@ input,textarea,select{background:var(--bg);color:var(--ink);border:1px solid var
 .vt span{position:absolute;left:5px;bottom:5px;background:#0009;color:#fff;font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* avatar */
 #avatar{position:fixed;right:16px;bottom:96px;z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
-.face{position:relative;width:56px;height:56px;border-radius:16px;background:#f2cd37;box-shadow:inset 0 -6px 0 #0003,0 6px 10px #0004;cursor:grab;touch-action:none;animation:bob 2.8s ease-in-out infinite;display:flex;align-items:center;justify-content:center;gap:10px;padding-bottom:8px}
-.face::before{content:"";position:absolute;top:-9px;left:17px;width:22px;height:11px;border-radius:6px 6px 2px 2px;background:#f2cd37;box-shadow:inset 0 2px 0 #fff6}
+.face{position:relative;width:64px;height:48px;border-radius:10px;background:#19b3a6;box-shadow:inset 0 -6px 0 #0003,0 6px 10px #0004;cursor:grab;touch-action:none;animation:bob 2.8s ease-in-out infinite;display:flex;align-items:center;justify-content:center;gap:10px;padding-bottom:8px}
+.face::before,.face::after{content:"";position:absolute;top:-7px;width:16px;height:8px;border-radius:4px 4px 1px 1px;background:#19b3a6;box-shadow:inset 0 2px 0 #fff6}.face::before{left:9px}.face::after{right:9px}
 .face i{width:7px;height:9px;background:#1b2a34;border-radius:50%;animation:blink 4s infinite}
 .face u{position:absolute;bottom:11px;width:20px;height:9px;border:3px solid #1b2a34;border-top:0;border-radius:0 0 12px 12px}
 .ctl{display:flex;gap:4px}.ctl button{border:0;background:var(--glass);border-radius:10px;cursor:pointer;padding:3px 7px}
@@ -147,3 +147,8 @@ img.noimg{visibility:hidden}
 .trash.on{background:#fde2e0;transform:scale(1.18)}
 .vhint{position:absolute;left:8px;bottom:8px;right:76px;font-size:11px;color:#334;background:#fffc;border-radius:8px;padding:3px 7px;pointer-events:none}
 .vstat{position:absolute;left:8px;top:8px;font-size:12px;font-weight:700;color:#334;background:#fffc;border-radius:8px;padding:2px 7px;pointer-events:none}
+/* separação visual: Planejamento Virtual (referência externa) × Estúdio Paramétrico (geração 3D customizada) */
+.area{font-size:12px;border-radius:10px;padding:5px 10px;margin:0 0 8px;border:1px solid}.area-plan{background:#eef4ff;border-color:#9ab8ef;color:#1d3d73}.area-studio{background:#e9f8f3;border-color:#88cdb7;color:#0f5a45}
+.refonly{font-size:12px;color:#7a4b00;background:#fff4d6;border-radius:8px;padding:3px 8px;margin:4px 0}
+.pc{position:relative}.pc.refp img{opacity:.75}.pc .rb{position:absolute;top:4px;right:4px;font-style:normal;font-size:12px}
+.bldwrap{display:flex;flex-direction:column}.bldwrap .bld{flex:1;height:auto;min-height:0}

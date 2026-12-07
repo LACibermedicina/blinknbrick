@@ -8,54 +8,40 @@ pytest.importorskip("asyncpg")
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import catalog  # noqa: E402
 
-# ---- testes sem banco: LDraw ----
-FILES = {
-    "9999.dat": "0 Peça de teste\n0 BFC CERTIFY CCW\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\9999s01.dat\n1 4 0 -4 0 2 0 0 0 1 0 0 0 2 box.dat\n",
-    "s/9999s01.dat": "0 sub\n4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10\n3 15 0 0 0 1 0 0 0 0 1\n",
-    "box.dat": "0 caixa\n4 16 -1 0 -1 1 0 -1 1 0 1 -1 0 1\n",
-}
+# ---- testes sem banco ----
+@pytest.mark.parametrize("name,cat,want", [
+    ("Brick 2 x 4", "Bricks", (2, 4, 3, "studs", True)), ("Brick 1 x 2 x 3", "Bricks", (1, 2, 9, "studs", True)),
+    ("Plate 2 x 2", "Plates", (2, 2, 1, "studs", True)), ("Tile 1 x 4", "Tiles", (1, 4, 1, "smooth", True)),
+    ("Slope 45° 2 x 3", "Bricks Sloped", (2, 3, 3, "slope45", True)), ("Plate 1 x 2 with Clip", "Plates Special", (1, 2, 3, "reference", False)),
+    ("Technic Beam 1 x 5", "Technic Beams", (1, 5, 3, "reference", False))])
+def test_neutral_model_has_no_part_id(name, cat, want):
+    m = catalog.neutral(name, cat)
+    assert (m["gridX"], m["gridY"], m["heightUnits"], m["interfaceType"], m["export3d"]) == want
+    assert set(m) == {"gridX", "gridY", "heightUnits", "interfaceType", "export3d", "protected", "reason"}
 
 
-async def fake(name):
-    return FILES.get(name)
+@pytest.mark.parametrize("name,cat", [("Minifig Head", "Minifig Heads"), ("Minifig Helmet", "Minifig Headwear"), ("Horse", "Animals / Creatures"),
+                                      ("Brick 1 x 2 with Print", "Bricks"), ("Tile 2 x 2 with Pattern", "Tiles Printed"), ("Sticker Sheet", "Stickers")])
+def test_protected_categories_are_reference_only(name, cat):
+    m = catalog.neutral(name, cat)
+    assert m["protected"] and not m["export3d"] and "Exportação 3D indisponível" in m["reason"]
 
 
-def run(coro):
-    return asyncio.new_event_loop().run_until_complete(coro)
-
-
-def test_ldraw_flattens_subfiles_transforms_and_colors():
-    tris, cols = run(catalog.ldraw_mesh("9999", fetcher=fake))
-    assert len(tris) == 2 + 1 + 2 and cols == [16, 16, 15, 4, 4]
-    # box.dat escalado ×2 em X e Z e deslocado 4 LDU para cima (Y negativo)
-    xs = sorted({round(v[0], 3) for t in tris[3:] for v in t})
-    assert xs == [-2.0, 2.0] and {v[1] for t in tris[3:] for v in t} == {-4.0}
-
-
-def test_ldraw_missing_part_is_404():
-    with pytest.raises(Exception) as e:
-        run(catalog.ldraw_mesh("nada", fetcher=fake))
-    assert "404" in str(getattr(e.value, "status_code", "")) or "LDraw" in str(e.value.detail)
-
-
-def test_pack_mesh_converts_to_mm_z_up():
-    b = catalog.pack_mesh([((10, -24, 5), (0, 0, 0), (1, 1, 1))], [16])
-    n = struct.unpack_from("<I", b)[0]
-    x, y, z = struct.unpack_from("<3f", b, 4)
-    assert n == 1 and (round(x, 3), round(y, 3), round(z, 3)) == (4.0, 2.0, 9.6)
-    assert struct.unpack_from("<H", b, 4 + 36)[0] == 16
+def test_no_geometry_sources_left():
+    src = open(catalog.__file__).read().lower()
+    assert "library.ldraw.org" not in src and ".dat" not in src.replace("data", "")
 
 
 def test_families():
     names = {n: catalog.FAMILIES[catalog.family_of(n)][0] for n in ("Bricks", "Bricks Sloped", "Plates Special", "Tiles Round and Curved", "Technic Beams", "Minifig Heads", "Wheels and Tyres", "Windows and Doors", "Baseplates", "Stickers")}
     assert names == {"Bricks": "Tijolos", "Bricks Sloped": "Telhados e rampas", "Plates Special": "Placas", "Tiles Round and Curved": "Azulejos",
-                     "Technic Beams": "Technic", "Minifig Heads": "Minifiguras", "Wheels and Tyres": "Rodas e veículos",
+                     "Technic Beams": "Technic", "Minifig Heads": "Figuras (referência)", "Wheels and Tyres": "Rodas e veículos",
                      "Windows and Doors": "Portas e janelas", "Baseplates": "Placas", "Stickers": "Outras"}
 
 
-def test_refs_links():
-    r = catalog.refs("3001", {"BrickLink": ["3001"], "BrickOwl": ["771344"], "LDraw": ["3001"]})
-    assert r["bricklink"].endswith("P=3001") and "771344" in r["brickowl"] and r["ldraw"].endswith("/official/parts/3001.dat")
+def test_refs_are_links_only():
+    r = catalog.refs("3001", {"BrickLink": ["3001"], "BrickOwl": ["771344"]})
+    assert set(r) == {"rebrickable", "bricklink", "brickowl"} and r["bricklink"].endswith("P=3001") and "771344" in r["brickowl"]
 
 
 # ---- integração (Postgres) ----
@@ -123,16 +109,23 @@ def test_inventory_and_builds(client):
 
 
 @needs_db
-def test_ldraw_endpoint_caches_mesh(client, monkeypatch):
+def test_model_endpoint_and_protected_lock(client):
     h = user(client)
-    calls = []
+    assert client.get("/api/catalog/parts/3001/model", headers=h).json() == {"gridX": 2, "gridY": 4, "heightUnits": 3, "interfaceType": "studs"}
+    assert client.get("/api/catalog/parts/3794b/model", headers=h).status_code == 422          # forma sem equivalente paramétrico
+    data = {"part_categories.csv.gz": [{"id": "65", "name": "Minifig Heads"}],
+            "parts.csv.gz": [{"part_num": "3626cpr0001", "name": "Minifig Head with Smile Print", "part_cat_id": "65"}], "colors.csv.gz": []}
 
-    async def fetcher_mesh(part, fetcher=None, max_tris=0):
-        calls.append(part)
-        return [((0, 0, 0), (10, 0, 0), (0, 0, 10))], [16]
-    monkeypatch.setattr(catalog, "ldraw_mesh", fetcher_mesh)
-    for _ in range(2):
-        r = client.get("/api/ldraw/3005.bin", headers=h)
-        assert r.status_code == 200 and struct.unpack_from("<I", r.content)[0] == 1
-    assert calls == ["3005"]
-    assert client.get("/api/ldraw/..%2Fetc.bin", headers=h).status_code in (400, 404)
+    async def fetch(n):
+        return data[n]
+    client.portal.call(catalog.import_catalog, fetch)
+    r = client.get("/api/catalog/parts/3626cpr0001/model", headers=h)
+    assert r.status_code == 403 and "Exportação 3D indisponível" in r.json()["detail"]
+    # o servidor também recusa salvar no Estúdio um bloco gerado a partir de item protegido
+    assert client.post("/api/parts", headers=h, json={"name": "x", "kind": "block", "params": {"gx": 1, "gy": 1, "ref": "3626cpr0001"}}).status_code == 403
+    ok = client.post("/api/parts", headers=h, json={"name": "Bloco 2x4", "kind": "block", "params": {"gx": 2, "gy": 4, "hu": 3, "ref": "3001"}})
+    assert ok.status_code == 201
+    assert "ref" not in client.get(f"/api/parts/{ok.json()['id']}", headers=h).json()["params"]
+    ms = client.get("/api/catalog/models", params=[("p", "3001"), ("p", "3626cpr0001")], headers=h).json()
+    assert ms["3001"]["export3d"] and ms["3626cpr0001"]["protected"]
+    assert client.get("/api/ldraw/3001.bin", headers=h).status_code == 404                     # rota de geometria removida

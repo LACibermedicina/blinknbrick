@@ -1,13 +1,14 @@
 'use strict';
-/* Peças 3D (base de peças customizadas e criador) e Rede 3D (mapa de impressoras, pedidos, painel do impressor,
+/* 🛠️ Estúdio Paramétrico (geração 3D customizada: base de peças e criador) e Rede 3D (mapa de impressoras, pedidos, painel do impressor,
    carteira e cadastro de maker/impressor). Carregado antes de app.js; usa em tempo de execução $, $$, esc, api, LS,
    toast, applyLang e openWin de app.js, BM (bm-core.js), MESH (mesh.js), V3D (view3d.js) e QR (qr.js). */
-const KINDS={plate:['📐','Placa com furos'],cylinder:['⚪','Cilindro'],tube:['⭕','Bucha / tubo'],brick:['🧱','Bloco fora do acervo'],
+const KINDS={block:['🧱','Bloco Paramétrico Customizado'],plate:['📐','Placa com furos'],cylinder:['⚪','Cilindro'],tube:['⭕','Bucha / tubo'],brick:['🧱','Bloco (versão anterior)'],
  relief:['🏔️','Foto em relevo'],litho:['💡','Litofania'],cartoon:['🎨','Cartoon 3D'],silhouette:['✂️','Silhueta'],stl:['📦','STL enviado'],
- slope_window:['🏠','Telhado com janela'],hinge_plate:['🔗','Dobradiça'],ldraw:['🧱','Peça do catálogo (LDraw)']};
+ slope_window:['🏠','Rampa com janela'],hinge_plate:['🔗','Placa articulada']};
 const OSTATUS={requested:['🕓','Aguardando orçamento'],quoted:['💬','Orçamento recebido'],accepted:['🔒','Pago (créditos reservados)'],printing:['🖨️','Imprimindo'],
  ready:['📦','Pronto para entrega'],delivered:['✅','Entregue'],declined:['🚫','Recusado'],cancelled:['✖️','Cancelado']};
 const FIELDS={
+ block:[['gx','Largura (pinos)',1,16,1],['gy','Comprimento (pinos)',1,16,1],['hu','Altura (unidades de 3,2 mm)',1,12,1],['clr','Folga por lado (mm)',.05,.3,.01],['foot','Chanfro da base (mm)',0,.8,.05]],
  plate:[['w','Largura (mm)',1,400,.1],['d','Profundidade (mm)',1,400,.1],['h','Espessura (mm)',.4,100,.1],['r','Raio dos cantos (mm)',0,200,.1]],
  cylinder:[['d','Diâmetro (mm)',1,400,.1],['h','Altura (mm)',.4,400,.1]],
  tube:[['d','Diâmetro externo (mm)',1.2,400,.1],['di','Diâmetro interno (mm)',.4,399,.1],['h','Altura (mm)',.4,400,.1]],
@@ -17,8 +18,8 @@ const FIELDS={
  cartoon:[['w','Largura (mm)',10,300,1],['base','Base (mm)',.4,10,.1],['step','Altura por cor (mm)',.2,5,.1]],
  silhouette:[['w','Largura (mm)',10,300,1],['h','Espessura (mm)',.4,50,.1]],
  slope_window:[['tol','Folga do contorno (mm)',0,.3,.05],['winw','Largura da janela (mm)',4,11,.1],['winl','Altura da janela (mm)',3,9,.1]],
- hinge_plate:[['tol','Folga do contorno (mm)',0,.3,.05],['clear','Folga do pino (mm)',.2,.6,.05]],stl:[],ldraw:[]};
-const DRAW_KINDS=['plate','cylinder','tube','brick'],PHOTO_KINDS=['relief','litho','cartoon','silhouette'];
+ hinge_plate:[['tol','Folga do contorno (mm)',0,.3,.05],['clear','Folga do pino (mm)',.2,.6,.05]],stl:[]};
+const DRAW_KINDS=['block','plate','cylinder','tube'],PHOTO_KINDS=['relief','litho','cartoon','silhouette'];
 const PHOTO_MAX={relief:200,litho:220,cartoon:180,silhouette:260};
 
 /* ---------- utilidades de imagem, malha e arquivo ---------- */
@@ -36,10 +37,9 @@ const P3={
  async stlBuf(id){const r=await fetch('/api/parts/'+id+'/stl',{headers:{Authorization:'Bearer '+LS.get('token')}});if(!r.ok)throw new Error('Não consegui baixar o STL');return r.arrayBuffer()},
  // peça salva → triângulos (STL enviado vem do servidor; as demais são geradas aqui a partir dos parâmetros)
  async tris(part){if(part.kind==='stl')return P3.parseSTL(await P3.stlBuf(part.id));
-  if(part.kind==='ldraw')return CAT.tris(part.params.part,part.params.name);
   const px=part.img?P3.pixels(await P3.img(part.img)):null;return MESH.build(part.kind,part.params||{},px)},
  slug:s=>(String(s||'peca').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'peca'),
- saveSTL(T,name){BM.download(BM.stlBin(T),P3.slug(name)+'.stl','model/stl')},
+ async saveSTL(T,name){if(await UGC.ok('exportar'))BM.download(BM.stlBin(T),P3.slug(name)+'.stl','model/stl')},
  info(T){const b=MESH.bounds(T);return{size:b.size,grams:MESH.grams(T),tris:T.length}},
  fmt:s=>s.map(x=>(+x).toLocaleString('pt-BR',{maximumFractionDigits:1})).join(' × ')+' mm',
  role(){try{return JSON.parse(atob(LS.get('token').split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).role}catch{return''}},
@@ -51,10 +51,18 @@ const P3={
 const THUMBS={};async function thumbOf(p){if(p.preview)return p.preview;if(THUMBS[p.id])return THUMBS[p.id];
  try{THUMBS[p.id]=V3D.thumb(await P3.tris(await api('/api/parts/'+p.id)),160,'#c8c2b4')}catch{THUMBS[p.id]=''}return THUMBS[p.id]}
 
-/* ======================= Peças 3D ======================= */
+/* ---------- aviso de responsabilidade do usuário (diretrizes de PI, item 5): antes de exportar ou publicar ---------- */
+const UGC={ok(what){try{if(sessionStorage.getItem('bnb.ugc')==='1')return Promise.resolve(true)}catch{}
+ return new Promise(res=>{const m=P3.modal(`<h2>⚖️ Antes de ${what==='publicar'?'publicar':'exportar'}</h2>
+  <p>Você é o <b>único responsável</b> pela originalidade dos textos, logotipos, imagens e formas que inserir ou usar, e por ter os direitos sobre eles.</p>
+  <p class="hint">O blinknbrick é uma ferramenta neutra de engenharia paramétrica para Peças Compatíveis com o Sistema de Encaixe Padrão 8mm. Não use marcas, personagens, estampas ou desenhos de terceiros sem autorização. Conteúdo público pode ser retirado após notificação (Notice &amp; Takedown).</p>
+  <label class="ck"><input type="checkbox" class="ugcs"> Não mostrar de novo nesta sessão</label><div class="bar"><button class="b k ugco">Concordo e continuar</button></div>`);
+  m.el.__close=()=>res(false);$('.ugco',m.el).onclick=()=>{if($('.ugcs',m.el).checked)try{sessionStorage.setItem('bnb.ugc','1')}catch{}m.el.__close=null;res(true);m.close()}})}};
+
+/* ======================= 🛠️ Estúdio Paramétrico ======================= */
 function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,T=[];
  const kill=()=>{v3&&v3.destroy();v3=null};el.__close=kill;
- el.innerHTML=`<div class="tabs" role="tablist" style="margin:0 0 8px"><button role="tab" data-pt="base">📚 Base de peças</button><button role="tab" data-pt="new">➕ Criar peça</button></div><div id="pp"></div>`;
+ el.innerHTML=`<div class="area area-studio">🛠️ <b>Estúdio Paramétrico</b> · Geração 3D customizada a partir das suas medidas e imagens</div><div class="tabs" role="tablist" style="margin:0 0 8px"><button role="tab" data-pt="base">📚 Base de peças</button><button role="tab" data-pt="new">➕ Criar peça</button></div><div id="pp"></div>`;
  const pp=$('#pp',el),msg=t=>{const m=$('#p3m',el);m?m.textContent=t:toast(t)};
  const setTab=t=>{tab=t;kill();$$('[data-pt]',el).forEach(b=>b.setAttribute('aria-selected',b.dataset.pt===t));t==='base'?list():creator()};
  $('.tabs',el).onclick=e=>{const b=e.target.closest('[data-pt]');b&&setTab(b.dataset.pt)};
@@ -76,9 +84,9 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
    pp.innerHTML=`<div class="bar"><button class="b" style="background:#6b7c8c" data-p3="back">◀ Voltar</button></div>
     <div class="p3d"><canvas class="v3 no-tr" aria-label="Prévia 3D da peça" title="Arraste para girar · roda para zoom"></canvas>
     <div><h3 class="no-tr" style="margin:0 0 4px">${esc(p.name)}</h3><p class="hint"><span class="no-tr">${k[0]}</span> ${esc(k[1])} · por <span class="no-tr">${p.official?'⭐ ':''}${esc(p.author)}</span></p>
-     ${p.descr?`<p class="no-tr">${esc(p.descr)}</p>`:''}<p class="no-tr hint">📏 ${P3.fmt(inf.size)} · ⚖️ ≈ ${inf.grams} g de PLA (20% de preenchimento)</p>
+     ${p.descr?`<p class="no-tr">${esc(p.descr)}</p>`:''}${p.removed?`<p class="note" style="border-color:#c0392b">⛔ Retirada da base pública por moderação${p.takedown_reason?': <span class="no-tr">'+esc(p.takedown_reason)+'</span>':''}. Só você a vê.</p>`:''}<p class="no-tr hint">📏 ${P3.fmt(inf.size)} · ⚖️ ≈ ${inf.grams} g de PLA (20% de preenchimento)</p>
      <div class="bar"><button class="b k" data-p3="stl">⬇️ Baixar STL</button><button class="b" data-p3="order">🖨️ Pedir impressão</button>
-      ${p.kind!=='stl'&&p.kind!=='ldraw'?'<button class="b g" data-p3="tweak">🛠️ Ajustar e salvar cópia</button>':''}
+      ${p.kind!=='stl'?'<button class="b g" data-p3="tweak">🛠️ Ajustar e salvar cópia</button>':''}
       ${p.mine?`<button class="b g" data-p3="vis">${p.visibility==='public'?'🔒 Tornar privada':'🌐 Publicar na base'}</button><button class="b" style="background:#c0392b" data-p3="del">🗑 Excluir</button>`:''}</div>
      <p id="p3m" class="hint"></p></div></div>`;
    v3=V3D.mount($('canvas',pp),T,{color:'#c8c2b4'});C={detail:p};applyLang(pp)}
@@ -98,6 +106,7 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
    <div class="p3f">${photo?`<div class="bar"><button class="b g" data-p3="photo">📷 Escolher foto</button></div>`:''}${k==='stl'?`<div class="bar"><button class="b g" data-p3="stlfile">📂 Escolher arquivo .stl</button></div>`:''}
     ${C.ai?`<div class="note"><b>🤖 Lido pela IA</b> <span class="hint no-tr">(confiança ${Math.round((C.ai.confidence||0)*100)}%)</span><br><span class="no-tr">${esc(C.ai.notes||'')}</span><br><span class="hint">Confira as medidas antes de salvar.</span></div>`:''}
     <div class="frm2">${FIELDS[k].map(([f,l,mn,mx,st])=>`<label>${l}<input type="number" data-f="${f}" min="${mn}" max="${mx}" step="${st}" value="${C.params[f]??''}"></label>`).join('')}
+    ${k==='block'?`<label>Interface do topo<select data-f="iface"><option value="studs"${C.params.iface==='studs'?' selected':''}>Pinos</option><option value="smooth"${C.params.iface==='smooth'?' selected':''}>Liso</option><option value="slope45"${C.params.iface==='slope45'?' selected':''}>Rampa 45° (2+ fileiras)</option></select></label><label class="ck"><input type="checkbox" data-f="hollow"${C.params.hollow!==false?' checked':''}> Oca com nervuras de retenção</label>`:''}
     ${k==='brick'?`<label>Tipo<select data-f="t"><option value="b"${C.params.t!=='p'?' selected':''}>Tijolo (9,6 mm)</option><option value="p"${C.params.t==='p'?' selected':''}>Placa (3,2 mm)</option></select></label><label class="ck"><input type="checkbox" data-f="hollow"${C.params.hollow?' checked':''}> Oca</label>`:''}
     ${k==='relief'?`<label class="ck"><input type="checkbox" data-f="invert"${C.params.invert?' checked':''}> Inverter (escuro = alto)</label>`:''}
     ${k==='cartoon'?`<label>Cores<input type="number" data-o="colors" min="2" max="8" step="1" value="${C.opts.colors}"></label><label class="ck"><input type="checkbox" data-o="outline"${C.opts.outline?' checked':''}> Contorno</label>`:''}
@@ -125,8 +134,9 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
    for(let i=0;i<m.length;i++){const v=m[i]?0:255;d[4*i]=d[4*i+1]=d[4*i+2]=v;d[4*i+3]=m[i]?255:0}out={width:px.width,height:px.height,data:d}}
   C.img=P3.png(out);C.processed=out;showImg();rebuild(0)}
  async function save(){const b=$('[data-p3=save]',pp);if(!T.length)return msg('Nada para salvar ainda.');b.disabled=true;msg('Salvando…');
-  try{const i=P3.info(T),body={name:($('#p3n',pp).value.trim()||KINDS[C.kind][1]).slice(0,60),descr:$('#p3d',pp).value.trim().slice(0,600),kind:C.kind,
-    params:C.kind==='stl'?{}:MESH.cleanParams(C.kind,C.params),img:PHOTO_KINDS.includes(C.kind)?C.img:null,stl_b64:C.kind==='stl'?C.stlB64:null,
+  try{if($('#p3v',pp).value==='public'&&!await UGC.ok('publicar'))return msg('');
+   const i=P3.info(T),body={name:($('#p3n',pp).value.trim()||KINDS[C.kind][1]).slice(0,60),descr:$('#p3d',pp).value.trim().slice(0,600),kind:C.kind,
+    params:C.kind==='stl'?{}:{...MESH.cleanParams(C.kind,C.params),...(C.ref?{ref:C.ref}:{})},img:PHOTO_KINDS.includes(C.kind)?C.img:null,stl_b64:C.kind==='stl'?C.stlB64:null,
     preview:V3D.thumb(T,160,'#c8c2b4'),size_mm:i.size,grams:i.grams,visibility:$('#p3v',pp).value};
    const r=await api('/api/parts',{method:'POST',body:JSON.stringify(body)});toast('Peça salva na base!');scope='mine';setTab('base');detail(r.id)}
   catch(x){msg('⚠ '+x.message)}finally{b.isConnected&&(b.disabled=false)}}
@@ -134,7 +144,8 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
   try{const px=P3.pixels(im,1600),cv=document.createElement('canvas');cv.width=px.width;cv.height=px.height;cv.getContext('2d').putImageData(px,0,0);
    const hint=prompt('Alguma dica sobre o desenho? (opcional: unidade, qual vista, material)')||'';
    const s=await api('/ai/drawing',{method:'POST',body:JSON.stringify({image:cv.toDataURL('image/jpeg',.85),hint})});
-   creator({kind:s.shape,params:{...MESH.cleanParams(s.shape,{}),...s.params},name:'Peça do desenho',descr:s.notes||'',vis:'private',opts:{},ai:s})}
+   const kd=s.shape==='brick'?'block':s.shape,pr=s.shape==='brick'?{gx:s.params.w,gy:s.params.l,hu:s.params.t==='p'?1:3}:s.params;
+   creator({kind:kd,params:{...MESH.cleanParams(kd,{}),...pr},name:'Peça do desenho',descr:s.notes||'',vis:'private',opts:{},ai:s})}
   catch(x){msg('⚠ '+x.message)}}
 
  pp.oninput=e=>{const t=e.target;if(!C||!C.kind)return;
@@ -164,7 +175,7 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
     case 'order':return NET.order(C.detail);
     case 'tweak':{const p=C.detail,px=p.img?P3.pixels(await P3.img(p.img)):null;kill();
      return creator({kind:p.kind,params:{...MESH.cleanParams(p.kind,{}),...p.params},name:(p.name+' (ajustada)').slice(0,60),descr:p.descr,vis:'private',opts:{colors:4,outline:true,threshold:null,invert:false},img:p.img,processed:px})}
-    case 'vis':await api('/api/parts/'+C.detail.id,{method:'PATCH',body:JSON.stringify({visibility:C.detail.visibility==='public'?'private':'public'})});return detail(C.detail.id);
+    case 'vis':if(C.detail.visibility!=='public'&&!await UGC.ok('publicar'))return;await api('/api/parts/'+C.detail.id,{method:'PATCH',body:JSON.stringify({visibility:C.detail.visibility==='public'?'private':'public'})});return detail(C.detail.id);
     case 'del':if(confirm('Excluir esta peça da base?')){await api('/api/parts/'+C.detail.id,{method:'DELETE'});scope='mine';return setTab('base')}return}
   }catch(x){msg('⚠ '+x.message)}};
  pp.addEventListener('change',e=>{if(e.target.id==='p3s'){scope=e.target.value;list()}});
@@ -252,7 +263,7 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
  function order(part){pendingPart=part;open('map');toast('Escolha uma impressora no mapa e clique em 🖨️ Pedir impressão.')}
  async function requestDlg(np,uid){const r=(np.__rows||[]).find(x=>x.user_id===uid);if(!r)return;
   const [mine,pub]=await Promise.all([api('/api/parts?scope=mine'),api('/api/parts?scope=public')]),all=[...mine,...pub.filter(p=>!mine.some(m=>m.id===p.id))];
-  if(!all.length)return toast('Crie ou escolha uma peça em 🧩 Peças 3D primeiro.');
+  if(!all.length)return toast('Crie ou escolha uma peça no 🛠️ Estúdio Paramétrico primeiro.');
   const mats=[...new Set(r.printers.flatMap(p=>p.materials))],m=P3.modal(`<h2>🖨️ Pedir impressão a <span class="no-tr">${esc(r.name)}</span></h2>
    <label class="fld"><span>Peça</span><select id="op" class="no-tr">${all.map(p=>`<option value="${p.id}"${pendingPart&&pendingPart.id===p.id?' selected':''}>${p.official?'⭐ ':''}${esc(p.name)}${p.size_mm?' ('+P3.fmt(p.size_mm)+')':''}</option>`).join('')}</select></label>
    ${r.printers.length>1?`<label class="fld"><span>Impressora</span><select id="opr" class="no-tr"><option value="">Qualquer uma</option>${r.printers.map(p=>`<option value="${p.id}">${esc(p.model)}</option>`).join('')}</select></label>`:''}
@@ -421,5 +432,5 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
  return{mod,open,show,order,hash}})();
 
 (window.EXTRA_MODULES=window.EXTRA_MODULES||[]).push(
- {id:'parts',icon:'🧩',title:'Peças 3D',color:'#16a085',w:820,h:600,render:partsMod},
+ {id:'parts',icon:'🛠️',title:'Estúdio Paramétrico',color:'#16a085',w:820,h:620,render:partsMod},
  {id:'net',icon:'🛰️',title:'Rede 3D',color:'#2c3e50',w:760,h:620,render:b=>NET.mod(b)});

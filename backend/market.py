@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 import main as core  # importado no fim de main.py: pool, need, txt e JWT_SECRET já existem
+import catalog
 
 router = APIRouter(prefix="/api")
 
@@ -49,7 +50,7 @@ def _packs(raw: str) -> dict[str, dict]:
 
 
 PACKS = _packs(os.getenv("CREDIT_PACKS", "20:2000,50:4800,100:9000"))
-PART_KINDS = {"plate", "cylinder", "tube", "brick", "relief", "litho", "cartoon", "silhouette", "stl", "slope_window", "hinge_plate", "ldraw"}
+PART_KINDS = {"plate", "cylinder", "tube", "brick", "relief", "litho", "cartoon", "silhouette", "stl", "slope_window", "hinge_plate", "block"}
 IMG_KINDS = {"relief", "litho", "cartoon", "silhouette"}
 TECHS = {"FDM", "SLA", "SLS", "outra"}
 DELIVERY = {"retirada", "entrega", "correio"}
@@ -79,6 +80,12 @@ CREATE TABLE IF NOT EXISTS parts(
   visibility TEXT NOT NULL DEFAULT 'private' CHECK(visibility IN ('private','public')),
   created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now());
 CREATE INDEX IF NOT EXISTS parts_pub ON parts(visibility, created_at DESC);
+-- conteúdo gerado por usuários: moderação e Notice & Takedown
+ALTER TABLE parts ADD COLUMN IF NOT EXISTS is_public BOOLEAN GENERATED ALWAYS AS (visibility='public') STORED;
+ALTER TABLE parts ADD COLUMN IF NOT EXISTS moderation_status TEXT NOT NULL DEFAULT 'ok';
+ALTER TABLE parts ADD COLUMN IF NOT EXISTS dmca_takedown_flag BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE parts ADD COLUMN IF NOT EXISTS takedown_reason TEXT;
+ALTER TABLE parts ADD COLUMN IF NOT EXISTS takedown_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS print_orders(
   id SERIAL PRIMARY KEY,
   requester_id INT REFERENCES users(id) ON DELETE SET NULL, printer_uid INT REFERENCES users(id) ON DELETE SET NULL,
@@ -336,6 +343,11 @@ async def part_add(b: PartIn, c=Depends(core.need("builder"))):
         raise HTTPException(400, "Visibilidade inválida")
     if b.visibility == "public" and not await _is_maker(uid):
         raise HTTPException(403, "Para publicar na base de peças, ative o perfil de maker (Rede 3D → Meu cadastro)")
+    # trava de categorias protegidas: um bloco gerado a partir de referência do catálogo não pode vir de item protegido
+    ref = str(b.params.get("ref", ""))[:40]
+    if ref and await catalog.is_protected(ref):
+        raise HTTPException(403, "Item protegido: só referência visual de planejamento (exportação 3D indisponível)")
+    b.params.pop("ref", None)  # o motor 3D não fica vinculado ao código da peça
     params = json.dumps(b.params, ensure_ascii=False)
     if len(params) > 20_000:
         raise HTTPException(413, "Parâmetros grandes demais")
@@ -371,14 +383,16 @@ async def part_add(b: PartIn, c=Depends(core.need("builder"))):
 
 
 PART_COLS = (f"p.id,p.name,p.descr,p.kind,p.visibility,p.size_mm,p.grams,p.preview,p.created_at,p.owner_id,(p.sys_key IS NOT NULL) AS official,"
+             f"p.dmca_takedown_flag AS removed,p.takedown_reason,"
              f"CASE WHEN p.owner_id IS NULL THEN 'Acervo blinknbrick' ELSE {NAME_SQL.format('p.owner_id')} END AS author,(p.stl IS NOT NULL) AS has_stl")
 # quem pode ver: dono, qualquer um se pública, ou o impressor de um pedido com esta peça
-CAN_SEE = ("(p.owner_id=$1 OR p.visibility='public' OR EXISTS(SELECT 1 FROM print_orders o "
-           "WHERE o.part_id=p.id AND (o.printer_uid=$1 OR o.requester_id=$1)))")
+CAN_SEE = ("(p.owner_id=$1 OR ((p.visibility='public' OR EXISTS(SELECT 1 FROM print_orders o "
+           "WHERE o.part_id=p.id AND (o.printer_uid=$1 OR o.requester_id=$1))) AND NOT p.dmca_takedown_flag AND p.moderation_status<>'removed'))")
+LIVE = "NOT p.dmca_takedown_flag AND p.moderation_status<>'removed'"
 
 
 def part_row(r, uid: int, full=False) -> dict:
-    d = {k: r[k] for k in ("id", "name", "descr", "kind", "visibility", "grams", "preview", "created_at", "author", "has_stl", "official")}
+    d = {k: r[k] for k in ("id", "name", "descr", "kind", "visibility", "grams", "preview", "created_at", "author", "has_stl", "official", "removed", "takedown_reason")}
     d |= {"mine": r["owner_id"] == uid, "size_mm": json.loads(r["size_mm"]) if r["size_mm"] else None}
     if full:
         d |= {"params": json.loads(r["params"]), "img": r["img"]}
@@ -388,7 +402,7 @@ def part_row(r, uid: int, full=False) -> dict:
 @router.get("/parts")
 async def parts_list(scope: str = "public", q: str = "", kind: str = "", c=Depends(core.need("builder"))):
     uid = uid_of(c)
-    where = {"public": "p.visibility='public' AND $1::int IS NOT NULL", "mine": "p.owner_id=$1"}.get(scope)
+    where = {"public": f"p.visibility='public' AND {LIVE} AND $1::int IS NOT NULL", "mine": "p.owner_id=$1"}.get(scope)
     if where is None or (kind and kind not in PART_KINDS):
         raise HTTPException(400, "Filtro inválido")
     args = [uid, f"%{q.strip()[:60]}%", kind]
@@ -444,11 +458,11 @@ async def part_del(pid: int, c=Depends(core.need("builder"))):
 
 # peças de fábrica (acervo blinknbrick): geradas no navegador a partir dos parâmetros (frontend/assets/mesh.js)
 SYSTEM_PARTS = [
-    {"key": "slope_window_2x2", "name": "Telhado 2×2 com janela", "kind": "slope_window", "size": [15.8, 15.8, 9.6], "grams": 0.6,
-     "descr": "Telhado (rampa) 2×2 oco, com janela emoldurada na rampa e tubo de encaixe por baixo. "
+    {"key": "slope_window_2x2", "name": "Rampa 2×2 com janela (Encaixe Padrão 8mm)", "kind": "slope_window", "size": [15.8, 15.8, 9.6], "grams": 0.6,
+     "descr": "Rampa 2×2 oca, com janela emoldurada e estrela de retenção própria por baixo; chanfro de base para impressão. "
               "Imprima com a base na mesa; a folga do contorno é ajustável."},
-    {"key": "hinge_plate_1x2_2x2", "name": "Placa com dobradiça 1×2 + 2×2", "kind": "hinge_plate", "size": [31.6, 15.8, 5.6], "grams": 1.0,
-     "descr": "Dobradiça impressa já montada (print-in-place): placa 1×2 e placa 2×2 unidas por articulação com pino. "
+    {"key": "hinge_plate_1x2_2x2", "name": "Placa articulada 1×2 + 2×2 (Encaixe Padrão 8mm)", "kind": "hinge_plate", "size": [31.6, 15.8, 5.6], "grams": 1.0,
+     "descr": "Articulação impressa já montada (print-in-place): placas 1×2 e 2×2 de desenho próprio unidas por pino com folga. "
               "Imprima deitada, sem suporte; se travar, aumente a folga do pino."},
 ]
 
@@ -721,7 +735,7 @@ async def order_add(b: OrderIn, c=Depends(core.need("builder"))):
     if b.printer_id is not None and not await pool().fetchval(
             "SELECT 1 FROM printers WHERE id=$1 AND user_id=$2 AND active", b.printer_id, b.printer_uid):
         raise HTTPException(404, "Impressora não encontrada")
-    part = await pool().fetchrow(f"SELECT p.id,p.name FROM parts p WHERE p.id=$2 AND (p.owner_id=$1 OR p.visibility='public')", uid, b.part_id)
+    part = await pool().fetchrow(f"SELECT p.id,p.name FROM parts p WHERE p.id=$2 AND (p.owner_id=$1 OR p.visibility='public') AND {LIVE}", uid, b.part_id)
     if not part:
         raise HTTPException(404, "Peça não encontrada")
     if await pool().fetchval("SELECT count(*) FROM print_orders WHERE requester_id=$1 AND status IN ('requested','quoted')", uid) >= MAX_OPEN_REQ:

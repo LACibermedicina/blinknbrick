@@ -2,6 +2,8 @@
 # Configuração inicial da VPS (Ubuntu/Debian). Rode como root:
 #   REPO_URL=git@github.com:SEU_USUARIO/blinknbrick.git CERTBOT_EMAIL=voce@exemplo.com \
 #   ADMIN_EMAIL=voce@exemplo.com bash setup-vps.sh
+# O servidor é compartilhado com o APPET: o blinknbrick roda numa porta livre acima de 1000 (só em 127.0.0.1)
+# e é publicado pelo nginx/Caddy que já existe no servidor (scripts/host-proxy.sh), sem disputar as portas 80/443.
 set -euo pipefail
 PROJETO_NOME="blinknbrick"
 DOMAIN="blinknbrick.m3d.pro"
@@ -29,12 +31,20 @@ SSH_PORT="$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}')"; SSH_PORT="${
 ufw default deny incoming; ufw default allow outgoing
 ufw limit "${SSH_PORT}/tcp"; ufw allow 80/tcp; ufw allow 443/tcp
 ufw --force enable
-# Atenção: portas publicadas pelo Docker ignoram o UFW. Só o proxy publica portas (80/443).
+# A porta do blinknbrick é publicada só em 127.0.0.1 (não fica exposta na internet, com ou sem UFW).
 
 echo "==> Árvore de diretórios e código em ${APP_DIR}"
 mkdir -p "$APP_DIR"; chown "$OWNER": "$APP_DIR"
 if [ ! -d "$APP_DIR/.git" ]; then sudo -u "$OWNER" -H git clone "$REPO_URL" "$APP_DIR"; fi
 cd "$APP_DIR"
+
+echo "==> Porta livre acima de 1000 para o blinknbrick"
+livre(){ ! ss -ltnH "( sport = :$1 )" 2>/dev/null | grep -q .; }
+APP_PORT_LIVRE="${APP_PORT:-}"
+if [ -f .env ] && grep -q '^APP_PORT=' .env; then APP_PORT_LIVRE="$(grep '^APP_PORT=' .env | cut -d= -f2)"; fi
+if [ -z "$APP_PORT_LIVRE" ]; then for p in $(seq 8090 8999); do livre "$p" && { APP_PORT_LIVRE=$p; break; }; done; fi
+[ -n "$APP_PORT_LIVRE" ] && [ "$APP_PORT_LIVRE" -gt 1000 ] || { echo "ERRO: nenhuma porta livre entre 8090 e 8999." >&2; exit 1; }
+echo "   -> APP_PORT=${APP_PORT_LIVRE}"
 
 echo "==> .env (segredos gerados localmente, nunca versionados)"
 if [ ! -f .env ]; then
@@ -46,26 +56,18 @@ POSTGRES_PASSWORD=$(openssl rand -hex 24)
 JWT_SECRET=$(openssl rand -hex 32)
 ADMIN_EMAIL=${ADMIN_EMAIL}
 CERTBOT_EMAIL=${CERTBOT_EMAIL}
+APP_PORT=${APP_PORT_LIVRE}
 ANTHROPIC_API_KEY=
 AI_MODEL=claude-haiku-5-5
 ENV
   chown "$OWNER": .env
   echo "   -> Edite ${APP_DIR}/.env e preencha ANTHROPIC_API_KEY (tradução e avatar)."
 fi
+grep -q '^APP_PORT=' .env || echo "APP_PORT=${APP_PORT_LIVRE}" >> .env
 
-echo "==> Primeiro deploy em HTTP (necessário para o desafio do Let's Encrypt)"
+echo "==> Deploy (containers em 127.0.0.1:${APP_PORT_LIVRE})"
 sudo -u "$OWNER" -H bash scripts/deploy.sh
 
-if [ ! -f "runtime/letsencrypt/live/${DOMAIN}/fullchain.pem" ]; then
-  echo "==> Certificado Let's Encrypt"
-  docker compose run --rm -T --entrypoint certbot certbot certonly --webroot -w /var/www/certbot \
-    -d "$DOMAIN" --email "$CERTBOT_EMAIL" --agree-tos --no-eff-email --non-interactive
-  sudo -u "$OWNER" -H bash scripts/deploy.sh          # troca para a config HTTPS
-fi
-
-echo "==> Renovação automática"
-cat > /etc/cron.d/blinknbrick-certbot <<CRON
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-17 3 * * * root cd ${APP_DIR} && docker compose run --rm -T --entrypoint certbot certbot renew --quiet && docker compose exec -T proxy nginx -s reload
-CRON
+echo "==> Proxy reverso do servidor + HTTPS (mesmo nginx/Caddy do APPET)"
+bash scripts/host-proxy.sh
 echo "Pronto: https://${DOMAIN}"
