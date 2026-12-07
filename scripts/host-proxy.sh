@@ -47,8 +47,21 @@ server {
 NGX
   fi
   [ -z "$LINK" ] || ln -sf "$CONF" "$LINK"
+  # outro vhost com o mesmo domínio (ex.: instalação antiga) "ganha" do nosso: desativa se for só do blinknbrick
+  for f in $(grep -rlE "server_name[^;]*\b${DOMAIN//./\\.}\b" /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null || true); do
+    real="$(readlink -f "$f")"; [ "$real" = "$CONF" ] && continue
+    if grep -E "server_name" "$f" | grep -vqE "server_name[[:space:]]+${DOMAIN//./\\.}[[:space:]]*;"; then
+      echo "AVISO: $f também declara ${DOMAIN} junto com outros domínios; ajuste à mão (proxy_pass deve ir para 127.0.0.1:${APP_PORT})." >&2
+    else
+      mkdir -p /etc/nginx/desativados-blinknbrick
+      mv "$f" /etc/nginx/desativados-blinknbrick/; echo "   vhost antigo desativado: $f (movido para /etc/nginx/desativados-blinknbrick/)"
+    fi
+  done
   nginx -t && systemctl reload nginx
-  if ! [ -d "/etc/letsencrypt/live/${DOMAIN}" ]; then
+  if [ -d "/etc/letsencrypt/live/${DOMAIN}" ] && ! grep -q ssl_certificate "$CONF"; then
+    certbot install --nginx --cert-name "$DOMAIN" --non-interactive --redirect || echo "AVISO: rode certbot --nginx -d ${DOMAIN}"
+    nginx -t && systemctl reload nginx
+  elif ! [ -d "/etc/letsencrypt/live/${DOMAIN}" ]; then
     command -v certbot >/dev/null || { apt-get update -qq && apt-get install -y -qq certbot python3-certbot-nginx; }
     certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos --redirect ${CERTBOT_EMAIL:+--email "$CERTBOT_EMAIL"} ${CERTBOT_EMAIL:---register-unsafely-without-email} \
       || echo "AVISO: não consegui o certificado agora (o DNS de ${DOMAIN} aponta para este servidor? a porta 80 está aberta?). Rode de novo depois."

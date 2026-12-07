@@ -94,6 +94,7 @@ put REBRICKABLE_API_KEY "${REBRICKABLE_API_KEY:-}"
 if [ -f "$APPET_ENV_FILE" ]; then
   echo "   (copiando as chaves compartilhadas de ${APPET_ENV_FILE}: mesma configuração de pagamento do APPET)"
   for k in PAYMENT_PROVIDER STRIPE_SECRET_KEY STRIPE_PUBLISHABLE_KEY STRIPE_PMC_TEST STRIPE_PMC_LIVE STRIPE_PAYMENT_METHOD_CONFIGURATION \
+           STRIPE_WEBHOOK_SECRET STRIPE_CONNECT_WEBHOOK_SECRET \
            MERCADOPAGO_ACCESS_TOKEN AGORA_APP_ID AGORA_APP_CERTIFICATE ANTHROPIC_API_KEY; do
     v="$(grep -E "^${k}=" "$APPET_ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' || true)"
     put "$k" "$v"
@@ -108,6 +109,17 @@ sudo -u "$OWNER" -H bash scripts/deploy.sh
 
 echo "==> Proxy reverso do servidor + HTTPS (mesmo nginx/Caddy do APPET)"
 bash scripts/host-proxy.sh
+echo "==> Conferindo a versão publicada"
+LOCAL="$(curl -fsS "http://127.0.0.1:$(grep -E '^APP_PORT=' .env | cut -d= -f2)/api/health" || true)"
+PUBLICO="$(curl -fsS "https://${DOMAIN}/api/health" || curl -fsS "http://${DOMAIN}/api/health" || true)"
+echo "   local:   ${LOCAL:-sem resposta}"; echo "   público: ${PUBLICO:-sem resposta}"
+if [ -n "$LOCAL" ] && [ "$LOCAL" != "$PUBLICO" ]; then
+  echo "AVISO: ${DOMAIN} ainda está servindo outra instalação. Veja: nginx -T | grep -n ${DOMAIN}  e  docker ps" >&2
+fi
+WH="$(curl -s -o /dev/null -w '%{http_code}' -X POST "https://${DOMAIN}/api/stripe/webhook" || true)"
+echo "   POST /api/stripe/webhook -> HTTP ${WH} (400 = rota ok e segredo configurado; 503 = falta STRIPE_WEBHOOK_SECRET)"
 echo "Pronto: https://${DOMAIN}"
-echo "Falta só o webhook do Stripe: crie o endpoint https://${DOMAIN}/api/stripe/webhook (eventos checkout.session.completed e"
-echo "checkout.session.async_payment_succeeded), ponha o whsec_ em STRIPE_WEBHOOK_SECRET no ${APP_DIR}/.env e rode: cd ${APP_DIR} && make up"
+echo "Webhook do Stripe: o Stripe só entrega eventos na URL cadastrada. Com o whsec_ do APPET, a rota do blinknbrick já"
+echo "aceita a assinatura; para recebê-los, acrescente https://${DOMAIN}/api/stripe/webhook como destino na mesma conta"
+echo "(checkout.session.completed e checkout.session.async_payment_succeeded). Sem isso, os créditos entram pela"
+echo "confirmação da sessão de pagamento no retorno do checkout (já implementado)."
