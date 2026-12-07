@@ -96,6 +96,7 @@ function cleanParams(kind,p){p=p&&typeof p==='object'?p:{};
    frame:num(p.frame,.4,2,1.2),depth:num(p.depth,.4,.9,.6),shift:num(p.shift,-2,2,0)};
   case 'hinge_plate':return{tol:num(p.tol,0,.3,.1),clear:num(p.clear,.2,.6,.35)};
   case 'stl':return{};
+  case 'ldraw':{const part=String(p.part||'');if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(part))throw new Error('Peça do catálogo inválida');return{part,name:String(p.name||'').slice(0,120)}}
   default:throw new Error('Tipo de peça desconhecido')}}
 const IMG_KINDS=new Set(['relief','litho','cartoon','silhouette']);
 
@@ -107,7 +108,7 @@ function build(kind,params,px){const p=cleanParams(kind,params);
  if(kind==='slope_window')return toTris(slopeWindow(p));
  if(kind==='hinge_plate')return toTris(hingePlate(p));
  if(kind==='brick'){if(typeof BM==='undefined')throw new Error('BM indisponível');return BM.stlTris(p.w,p.l,p.t,p.tol,p.hollow)}
- if(!IMG_KINDS.has(kind))throw new Error('Esta peça não é gerada por parâmetros');
+ if(!IMG_KINDS.has(kind))throw new Error(kind==='ldraw'?'Peça do catálogo: a geometria vem da biblioteca LDraw':'Esta peça não é gerada por parâmetros');
  if(!px||!px.width)throw new Error('Imagem da peça ausente');
  const {width:nx,height:ny,data}=px,cell=p.w/(nx-1),L=new Float32Array(nx*ny);
  for(let k=0;k<nx*ny;k++)L[k]=(.299*data[4*k]+.587*data[4*k+1]+.114*data[4*k+2])/255;

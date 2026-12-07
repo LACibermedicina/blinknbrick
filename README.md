@@ -1,6 +1,6 @@
 # blinknbrick
 
-Desktop web para montar figuras de blocos estilo LEGO: **BrickMaster** (editor 3D com passos, peças, desenho técnico, STL para impressão 3D, manual e relatório em PDF), grafo de montagem, agenda, amigos, comunidade com ranking e votos, chat com vídeo em grupo, o assistente **Brick** com IA, **Peças 3D** (base de peças customizadas e criador) e **Rede 3D** (makers, impressores e pedidos de impressão com créditos).
+Desktop web para montar figuras de blocos estilo LEGO: **BrickMaster** (editor 3D com passos, peças, desenho técnico, STL para impressão 3D, manual e relatório em PDF), grafo de montagem, agenda, amigos, comunidade com ranking e votos, chat com vídeo em grupo, o assistente **Brick** com IA, **Peças 3D** (base de peças customizadas e criador), **Rede 3D** (makers, impressores e pedidos de impressão com créditos), **📸 Importar por imagem** e **🏗️ Montagem** (composição interativa com o catálogo Rebrickable/LDraw).
 
 Versão atual: veja [`VERSION`](VERSION).
 
@@ -75,3 +75,16 @@ O servidor guarda só os parâmetros e a imagem já processada (pequena); o STL 
 2. No Stripe, em Workbench → Webhooks, crie um endpoint **novo** `https://blinknbrick.m3d.pro/api/stripe/webhook` com `checkout.session.completed` e `checkout.session.async_payment_succeeded`, e coloque o `whsec_…` dele em `STRIPE_WEBHOOK_SECRET`. Sem webhook também funciona (o app consulta a sessão), mas ele garante o crédito se a pessoa fechar o navegador.
 3. Mercado Pago (se `PAYMENT_PROVIDER=mercadopago`): a notificação vai para `https://blinknbrick.m3d.pro/api/wallet/webhook/mercadopago` (enviada automaticamente em cada pagamento).
 4. Testes com chave `sk_test_`: cartão `4242 4242 4242 4242` (aprovado), `4000 0025 0000 3155` (pede autenticação).
+
+## Catálogo, 📸 Importar por imagem e 🏗️ Montagem
+
+- **Catálogo** (`backend/catalog.py`): peças, categorias e cores do [Rebrickable](https://rebrickable.com) (CSV públicos, importados sozinhos na primeira inicialização e de novo em `POST /api/admin/catalog/import`; até lá vale um repertório inicial de ~40 peças básicas). As ~70 categorias são reunidas em grupos (tijolos, placas, azulejos, telhados, Technic, minifiguras…). Com `REBRICKABLE_API_KEY`, cada peça ganha a imagem oficial e os IDs no BrickLink, BrickOwl, LDraw e LEGO; sem a chave, os links usam o próprio código da peça.
+- **Geometria 3D**: o servidor baixa o `.dat` da peça e os subarquivos na biblioteca [LDraw](https://www.ldraw.org) (CC BY 4.0), achata em triângulos (mm, Z para cima) e guarda (`GET /api/ldraw/<peça>.bin`). Se a LDraw não responder, tijolos, placas e azulejos são gerados pelo nome.
+- **📸 Importar por imagem**: fotos de peças são reconhecidas pelo [Brickognize](https://brickognize.com); para cada candidato, links do Rebrickable, BrickLink, BrickOwl e LDraw, e as ações: ➕ guardar no repertório (com a cor), 🏗️ usar na Montagem, ⬇️ STL para imprimir, 💾 salvar na base de peças. Peça desconhecida: gerar a partir da foto (cartoon, relevo, litofania, silhueta ou medidas pela IA).
+- **🏗️ Montagem**: paleta por grupos e categorias (busca, "só meu repertório"), placa de 32×32 pinos com empilhamento automático.
+  - Colocar: arraste da paleta para a placa, ou clique na peça e depois na placa (repete até Esc).
+  - Mover: clique para selecionar e arraste.
+  - Vista: segure **Espaço** e mova o mouse para girar; roda para zoom; arrastar no vazio desloca.
+  - Apagar: **Delete**/Backspace ou arraste até a 🗑️ lixeira.
+  - Outros atalhos: **R** gira a peça, setas movem, Ctrl+Z desfaz.
+  - Montagens salvas na conta, rascunho automático no navegador. Lista de peças com o que você tem e links de compra. Exporta `.ldr` (LDView, LeoCAD, BrickLink Studio), CSV no formato do Rebrickable e STL.
