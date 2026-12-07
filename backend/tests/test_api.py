@@ -8,9 +8,7 @@ pytest.importorskip("asyncpg")
 if not os.getenv("DATABASE_URL"):
     pytest.skip("DATABASE_URL não definido (precisa de Postgres)", allow_module_level=True)
 
-APP, CERT = "970ca35de60c44645bbae8a215061b33", "5cfd2fd1755d40ecb72977518be15d3b"
-os.environ.setdefault("JWT_SECRET", "segredo-de-teste-" + "x" * 32)
-os.environ["AGORA_APP_ID"], os.environ["AGORA_APP_CERTIFICATE"] = APP, CERT
+APP = os.environ["AGORA_APP_ID"]  # ambiente em conftest.py
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from fastapi.testclient import TestClient  # noqa: E402

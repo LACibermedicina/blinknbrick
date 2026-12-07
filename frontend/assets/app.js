@@ -264,13 +264,14 @@ const MODULES=[
  {id:'agenda',icon:'📅',title:'Agenda e notas',color:'#237841',w:560,h:520,render:agendaMod},
  {id:'chat',icon:'💬',title:'Comunidade',color:'#fe8a18',w:620,h:560,render:communityMod},
  {id:'friends',icon:'👥',title:'Amigos',color:'#8e44ad',w:460,h:520,render:friendsMod},
- {id:'acc',icon:'🔐',title:'Conta',color:'#6b3f1f',w:520,h:620,flush:true,render:accMod}];
+ {id:'acc',icon:'🔐',title:'Conta',color:'#6b3f1f',w:520,h:620,flush:true,render:accMod},
+ ...(typeof MARKET_MODULES!=='undefined'?MARKET_MODULES:[])];
 $('#dock').innerHTML=MODULES.map(m=>`<button class="ic3d no-tr" style="--c:${m.color}" data-id="${m.id}" title="${m.title}" aria-label="${m.title}">${m.icon}</button>`).join('');
 $('#side').innerHTML=MODULES.map(m=>`<button data-id="${m.id}">${m.icon} ${m.title}</button>`).join('');
 for(const sel of ['#dock','#side'])$(sel).onclick=e=>{const b=e.target.closest('[data-id]');b&&openWin(MODULES.find(m=>m.id===b.dataset.id))};
 
 /* ---------- Links de projetos da Comunidade: https://site/#p=ID ---------- */
-function handleHash(){const m=/^#p=(\d{1,9})$/.exec(location.hash);if(!m)return;openWin(MODULES.find(x=>x.id==='chat'));CM.show(+m[1])}
+function handleHash(){if(typeof NET!=='undefined'&&NET.hash(location.hash))return;const m=/^#p=(\d{1,9})$/.exec(location.hash);if(!m)return;openWin(MODULES.find(x=>x.id==='chat'));CM.show(+m[1])}
 addEventListener('hashchange',handleHash);handleHash();
 
 /* ---------- Avatar do usuário na barra superior ---------- */

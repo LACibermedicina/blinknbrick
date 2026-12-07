@@ -1,0 +1,387 @@
+'use strict';
+/* Peças 3D (base de peças customizadas e criador) e Rede 3D (mapa de impressoras, pedidos, painel do impressor,
+   carteira e cadastro de maker/impressor). Carregado antes de app.js; usa em tempo de execução $, $$, esc, api, LS,
+   toast, applyLang e openWin de app.js, BM (bm-core.js), MESH (mesh.js), V3D (view3d.js) e QR (qr.js). */
+const KINDS={plate:['📐','Placa com furos'],cylinder:['⚪','Cilindro'],tube:['⭕','Bucha / tubo'],brick:['🧱','Bloco fora do acervo'],
+ relief:['🏔️','Foto em relevo'],litho:['💡','Litofania'],cartoon:['🎨','Cartoon 3D'],silhouette:['✂️','Silhueta'],stl:['📦','STL enviado'],
+ slope_window:['🏠','Telhado com janela'],hinge_plate:['🔗','Dobradiça']};
+const OSTATUS={requested:['🕓','Aguardando orçamento'],quoted:['💬','Orçamento recebido'],accepted:['🔒','Pago (créditos reservados)'],printing:['🖨️','Imprimindo'],
+ ready:['📦','Pronto para entrega'],delivered:['✅','Entregue'],declined:['🚫','Recusado'],cancelled:['✖️','Cancelado']};
+const FIELDS={
+ plate:[['w','Largura (mm)',1,400,.1],['d','Profundidade (mm)',1,400,.1],['h','Espessura (mm)',.4,100,.1],['r','Raio dos cantos (mm)',0,200,.1]],
+ cylinder:[['d','Diâmetro (mm)',1,400,.1],['h','Altura (mm)',.4,400,.1]],
+ tube:[['d','Diâmetro externo (mm)',1.2,400,.1],['di','Diâmetro interno (mm)',.4,399,.1],['h','Altura (mm)',.4,400,.1]],
+ brick:[['w','Largura (pinos)',1,16,1],['l','Comprimento (pinos)',1,16,1],['tol','Folga por lado (mm)',0,.5,.05]],
+ relief:[['w','Largura (mm)',10,300,1],['base','Base (mm)',.6,20,.1],['depth','Altura do relevo (mm)',.2,30,.1]],
+ litho:[['w','Largura (mm)',10,300,1],['tmin','Espessura mínima (mm)',.4,5,.1],['tmax','Espessura máxima (mm)',.6,10,.1]],
+ cartoon:[['w','Largura (mm)',10,300,1],['base','Base (mm)',.4,10,.1],['step','Altura por cor (mm)',.2,5,.1]],
+ silhouette:[['w','Largura (mm)',10,300,1],['h','Espessura (mm)',.4,50,.1]],
+ slope_window:[['tol','Folga do contorno (mm)',0,.3,.05],['winw','Largura da janela (mm)',4,11,.1],['winl','Altura da janela (mm)',3,9,.1]],
+ hinge_plate:[['tol','Folga do contorno (mm)',0,.3,.05],['clear','Folga do pino (mm)',.2,.6,.05]],stl:[]};
+const DRAW_KINDS=['plate','cylinder','tube','brick'],PHOTO_KINDS=['relief','litho','cartoon','silhouette'];
+const PHOTO_MAX={relief:200,litho:220,cartoon:180,silhouette:260};
+
+/* ---------- utilidades de imagem, malha e arquivo ---------- */
+const P3={
+ img:src=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>no(new Error('Imagem inválida'));i.src=src}),
+ pixels(img,max=1e9){const W=img.naturalWidth||img.width,H=img.naturalHeight||img.height,s=Math.min(1,max/Math.max(W,H)),w=Math.max(2,Math.round(W*s)),h=Math.max(2,Math.round(H*s));
+  const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,w,h);g.drawImage(img,0,0,w,h);return g.getImageData(0,0,w,h)},
+ png(px){const c=document.createElement('canvas');c.width=px.width;c.height=px.height;c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.data),px.width,px.height),0,0);return c.toDataURL('image/png')},
+ readURL:f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>no(new Error('Não consegui ler o arquivo'));r.readAsDataURL(f)}),
+ pick:accept=>new Promise(res=>{const i=document.createElement('input');i.type='file';i.accept=accept;i.onchange=()=>res(i.files[0]||null);i.addEventListener('cancel',()=>res(null));i.click()}),
+ b64(buf){const u=new Uint8Array(buf);let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode.apply(null,u.subarray(i,i+32768));return btoa(s)},
+ parseSTL(buf){const dv=new DataView(buf),n=buf.byteLength>=84?dv.getUint32(80,true):0,T=[];
+  if(n&&84+50*n===buf.byteLength){for(let i=0;i<n;i++){const o=84+50*i+12,t=[];for(let k=0;k<3;k++)t.push([dv.getFloat32(o+k*12,true),dv.getFloat32(o+k*12+4,true),dv.getFloat32(o+k*12+8,true)]);T.push(t)}return T}
+  const txt=new TextDecoder().decode(buf),v=[...txt.matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)].map(m=>[+m[1],+m[2],+m[3]]);for(let i=0;i+2<v.length;i+=3)T.push([v[i],v[i+1],v[i+2]]);return T},
+ async stlBuf(id){const r=await fetch('/api/parts/'+id+'/stl',{headers:{Authorization:'Bearer '+LS.get('token')}});if(!r.ok)throw new Error('Não consegui baixar o STL');return r.arrayBuffer()},
+ // peça salva → triângulos (STL enviado vem do servidor; as demais são geradas aqui a partir dos parâmetros)
+ async tris(part){if(part.kind==='stl')return P3.parseSTL(await P3.stlBuf(part.id));
+  const px=part.img?P3.pixels(await P3.img(part.img)):null;return MESH.build(part.kind,part.params||{},px)},
+ slug:s=>(String(s||'peca').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'peca'),
+ saveSTL(T,name){BM.download(BM.stlBin(T),P3.slug(name)+'.stl','model/stl')},
+ info(T){const b=MESH.bounds(T);return{size:b.size,grams:MESH.grams(T),tris:T.length}},
+ fmt:s=>s.map(x=>(+x).toLocaleString('pt-BR',{maximumFractionDigits:1})).join(' × ')+' mm',
+ role(){try{return JSON.parse(atob(LS.get('token').split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).role}catch{return''}},
+ date:d=>new Date(d).toLocaleDateString(LS.get('lang','pt-BR'),{day:'2-digit',month:'short'}),
+ modal(html){const d=document.createElement('div');d.className='dm';d.innerHTML=`<div class="box" role="dialog" aria-modal="true">${html}<div class="bar" style="margin:10px 0 0"><button class="b" style="background:#6b7c8c" data-x="1">Fechar</button></div></div>`;
+  const close=()=>{d.__close&&d.__close();d.remove()};d.addEventListener('pointerdown',e=>{if(e.target===d)close()});d.addEventListener('click',e=>{if(e.target.closest('[data-x]'))close()});
+  d.addEventListener('keydown',e=>e.key==='Escape'&&close());$('#shell').append(d);applyLang(d);return{el:d,close}}};
+// miniatura das peças sem prévia guardada (peças de fábrica): gerada uma vez por sessão
+const THUMBS={};async function thumbOf(p){if(p.preview)return p.preview;if(THUMBS[p.id])return THUMBS[p.id];
+ try{THUMBS[p.id]=V3D.thumb(await P3.tris(await api('/api/parts/'+p.id)),160,'#c8c2b4')}catch{THUMBS[p.id]=''}return THUMBS[p.id]}
+
+/* ======================= Peças 3D ======================= */
+function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,T=[];
+ const kill=()=>{v3&&v3.destroy();v3=null};el.__close=kill;
+ el.innerHTML=`<div class="tabs" role="tablist" style="margin:0 0 8px"><button role="tab" data-pt="base">📚 Base de peças</button><button role="tab" data-pt="new">➕ Criar peça</button></div><div id="pp"></div>`;
+ const pp=$('#pp',el),msg=t=>{const m=$('#p3m',el);m?m.textContent=t:toast(t)};
+ const setTab=t=>{tab=t;kill();$$('[data-pt]',el).forEach(b=>b.setAttribute('aria-selected',b.dataset.pt===t));t==='base'?list():creator()};
+ $('.tabs',el).onclick=e=>{const b=e.target.closest('[data-pt]');b&&setTab(b.dataset.pt)};
+ const needLogin=()=>{pp.innerHTML='<p>Entre na sua conta (🔐) para ver e criar peças.</p>';applyLang(pp)};
+
+ /* ---------- base de peças ---------- */
+ async function list(){if(!LS.get('token'))return needLogin();
+  pp.innerHTML=`<div class="bar"><select id="p3s" aria-label="Quais peças"><option value="public"${scope==='public'?' selected':''}>🌍 Base pública</option><option value="mine"${scope==='mine'?' selected':''}>🙋 Minhas peças</option></select>
+   <input id="p3q" placeholder="Buscar peça…" value="${esc(q)}" style="flex:1"><button class="b" data-p3="new">➕ Criar</button></div><p id="p3m" class="hint"></p><div class="pgrid" id="p3g"><p class="hint">Carregando…</p></div>`;applyLang(pp);
+  try{const rows=await api(`/api/parts?scope=${scope}&q=${encodeURIComponent(q)}`),g=$('#p3g',pp);if(!g)return;
+   g.innerHTML=rows.length?rows.map(p=>`<button class="pcard" data-pid="${p.id}"><img alt="" data-th="${p.id}"${p.preview?` src="${esc(p.preview)}"`:''}>
+    <b class="no-tr">${esc(p.name)}</b><span class="hint"><span class="no-tr">${KINDS[p.kind]?.[0]||'🧩'}</span> ${esc(KINDS[p.kind]?.[1]||p.kind)}</span>
+    <span class="hint no-tr">${p.official?'⭐ ':''}${esc(p.author)}${p.size_mm?' · '+P3.fmt(p.size_mm):''}</span>${p.visibility==='private'?'<span class="tg2">privada</span>':''}</button>`).join(''):
+    `<p class="hint">${scope==='mine'?'Você ainda não criou peças. Use ➕ Criar peça.':'Nenhuma peça encontrada.'}</p>`;applyLang(g);
+   for(const p of rows)if(!p.preview)thumbOf(p).then(src=>{const im=g.querySelector(`[data-th="${p.id}"]`);if(im&&src)im.src=src})}
+  catch(x){const g=$('#p3g',pp);if(g)g.innerHTML=`<p>⚠ ${esc(x.message)}</p>`}}
+ async function detail(id){kill();pp.innerHTML='<p class="hint">Carregando peça…</p>';
+  try{const p=await api('/api/parts/'+id);T=await P3.tris(p);const inf=P3.info(T),k=KINDS[p.kind]||['🧩',p.kind];
+   pp.innerHTML=`<div class="bar"><button class="b" style="background:#6b7c8c" data-p3="back">◀ Voltar</button></div>
+    <div class="p3d"><canvas class="v3 no-tr" aria-label="Prévia 3D da peça" title="Arraste para girar · roda para zoom"></canvas>
+    <div><h3 class="no-tr" style="margin:0 0 4px">${esc(p.name)}</h3><p class="hint"><span class="no-tr">${k[0]}</span> ${esc(k[1])} · por <span class="no-tr">${p.official?'⭐ ':''}${esc(p.author)}</span></p>
+     ${p.descr?`<p class="no-tr">${esc(p.descr)}</p>`:''}<p class="no-tr hint">📏 ${P3.fmt(inf.size)} · ⚖️ ≈ ${inf.grams} g de PLA (20% de preenchimento)</p>
+     <div class="bar"><button class="b k" data-p3="stl">⬇️ Baixar STL</button><button class="b" data-p3="order">🖨️ Pedir impressão</button>
+      ${p.kind!=='stl'?'<button class="b g" data-p3="tweak">🛠️ Ajustar e salvar cópia</button>':''}
+      ${p.mine?`<button class="b g" data-p3="vis">${p.visibility==='public'?'🔒 Tornar privada':'🌐 Publicar na base'}</button><button class="b" style="background:#c0392b" data-p3="del">🗑 Excluir</button>`:''}</div>
+     <p id="p3m" class="hint"></p></div></div>`;
+   v3=V3D.mount($('canvas',pp),T,{color:'#c8c2b4'});C={detail:p};applyLang(pp)}
+  catch(x){pp.innerHTML=`<div class="bar"><button class="b" data-p3="back">◀ Voltar</button></div><p>⚠ ${esc(x.message)}</p>`;applyLang(pp)}}
+
+ /* ---------- criador ---------- */
+ function creator(seed){if(!LS.get('token'))return needLogin();
+  C=seed||{kind:null,params:{},name:'',descr:'',vis:'private',opts:{colors:4,outline:true,threshold:null,invert:false}};
+  if(!C.kind){pp.innerHTML=`<h4 style="margin:4px 0">📐 A partir de desenho técnico ou medidas</h4><div class="kpick">${DRAW_KINDS.map(k=>`<button data-k="${k}"><i class="no-tr">${KINDS[k][0]}</i>${KINDS[k][1]}</button>`).join('')}<button data-k="ai"><i class="no-tr">🤖</i>Ler desenho técnico (foto ou scan) com IA</button></div>
+   <h4 style="margin:10px 0 4px">📷 A partir de uma foto</h4><div class="kpick">${PHOTO_KINDS.map(k=>`<button data-k="${k}"><i class="no-tr">${KINDS[k][0]}</i>${KINDS[k][1]}</button>`).join('')}</div>
+   <h4 style="margin:10px 0 4px">📦 Peça já digitalizada</h4><div class="kpick"><button data-k="stl"><i class="no-tr">📦</i>Enviar arquivo STL (até 8 MB)</button></div>
+   <p class="hint">Fotos: relevo (claro = alto), litofania (para ver contra a luz), cartoon (cada cor vira um degrau: troque o filamento por altura) e silhueta (recorta o contorno escuro).</p>`;
+   return applyLang(pp)}
+  const k=C.kind,photo=PHOTO_KINDS.includes(k);
+  pp.innerHTML=`<div class="bar"><button class="b" style="background:#6b7c8c" data-p3="kinds">◀ Tipos</button><b><span class="no-tr">${KINDS[k][0]}</span> ${KINDS[k][1]}</b></div>
+   <div class="p3d"><div><canvas class="v3 no-tr" aria-label="Prévia 3D" title="Arraste para girar · roda para zoom"></canvas><p class="hint no-tr" id="p3i"></p>${photo?'<img id="p3img" class="p3img" alt="Imagem processada">':''}</div>
+   <div class="p3f">${photo?`<div class="bar"><button class="b g" data-p3="photo">📷 Escolher foto</button></div>`:''}${k==='stl'?`<div class="bar"><button class="b g" data-p3="stlfile">📂 Escolher arquivo .stl</button></div>`:''}
+    ${C.ai?`<div class="note"><b>🤖 Lido pela IA</b> <span class="hint no-tr">(confiança ${Math.round((C.ai.confidence||0)*100)}%)</span><br><span class="no-tr">${esc(C.ai.notes||'')}</span><br><span class="hint">Confira as medidas antes de salvar.</span></div>`:''}
+    <div class="frm2">${FIELDS[k].map(([f,l,mn,mx,st])=>`<label>${l}<input type="number" data-f="${f}" min="${mn}" max="${mx}" step="${st}" value="${C.params[f]??''}"></label>`).join('')}
+    ${k==='brick'?`<label>Tipo<select data-f="t"><option value="b"${C.params.t!=='p'?' selected':''}>Tijolo (9,6 mm)</option><option value="p"${C.params.t==='p'?' selected':''}>Placa (3,2 mm)</option></select></label><label class="ck"><input type="checkbox" data-f="hollow"${C.params.hollow?' checked':''}> Oca</label>`:''}
+    ${k==='relief'?`<label class="ck"><input type="checkbox" data-f="invert"${C.params.invert?' checked':''}> Inverter (escuro = alto)</label>`:''}
+    ${k==='cartoon'?`<label>Cores<input type="number" data-o="colors" min="2" max="8" step="1" value="${C.opts.colors}"></label><label class="ck"><input type="checkbox" data-o="outline"${C.opts.outline?' checked':''}> Contorno</label>`:''}
+    ${k==='silhouette'?`<label>Limiar (0–100, vazio = automático)<input type="number" data-o="threshold" min="0" max="100" step="1" value="${C.opts.threshold==null?'':Math.round(C.opts.threshold*100)}"></label><label class="ck"><input type="checkbox" data-o="invert"${C.opts.invert?' checked':''}> Figura clara em fundo escuro</label>`:''}</div>
+    ${k==='plate'?`<h4 style="margin:8px 0 2px">Furos passantes <span class="hint">(centro medido do canto inferior esquerdo)</span></h4><div id="p3h"></div><button class="b g" data-p3="hole">➕ Furo</button>`:''}
+    <label class="fld"><span>Nome</span><input id="p3n" maxlength="60" class="no-tr" value="${esc(C.name)}"></label>
+    <label class="fld"><span>Descrição</span><textarea id="p3d" rows="2" maxlength="600" class="no-tr">${esc(C.descr)}</textarea></label>
+    <label class="fld"><span>Quem vê</span><select id="p3v"><option value="private">🔒 Só eu (e o impressor dos meus pedidos)</option><option value="public"${C.vis==='public'?' selected':''}>🌐 Base pública (perfil maker)</option></select></label>
+    <div class="bar"><button class="b k" data-p3="save">💾 Salvar na base</button><button class="b g" data-p3="dl">⬇️ STL</button>${k==='cartoon'?'<button class="b g" data-p3="layers">🎨 STL por cor (.zip)</button>':''}</div><p id="p3m" class="hint"></p></div></div>`;
+  v3=V3D.mount($('canvas',pp),[],{color:'#c8c2b4'});holes();applyLang(pp);
+  if(photo&&C.processed)showImg();rebuild(0)}
+ function holes(){const h=$('#p3h',pp);if(!h)return;const H=C.params.holes||(C.params.holes=[]);
+  h.innerHTML=H.length?H.map((o,i)=>`<div class="bar hrow"><label>x<input type="number" step=".1" data-h="${i}" data-hk="x" value="${o.x}"></label><label>y<input type="number" step=".1" data-h="${i}" data-hk="y" value="${o.y}"></label><label>Ø<input type="number" step=".1" data-h="${i}" data-hk="d" value="${o.d}"></label><button class="b" style="background:#c0392b" data-hx="${i}" aria-label="Remover furo">✖</button></div>`).join(''):'<p class="hint">Sem furos.</p>'}
+ function showImg(){const i=$('#p3img',pp);if(i&&C.img)i.src=C.img}
+ function rebuild(ms=250){clearTimeout(timer);timer=setTimeout(()=>{const inf=$('#p3i',pp);if(!inf)return;
+   try{if(C.kind==='stl')T=C.stlT||[];else if(PHOTO_KINDS.includes(C.kind)&&!C.processed){T=[];inf.textContent='Escolha uma foto para começar.';v3&&v3.set([]);return}
+    else T=MESH.build(C.kind,C.params,C.processed);
+    if(!T.length){inf.textContent=C.kind==='stl'?'Escolha um arquivo .stl.':'';v3&&v3.set([]);return}
+    const i=P3.info(T);inf.textContent=`📏 ${P3.fmt(i.size)} · ⚖️ ≈ ${i.grams} g · ${i.tris.toLocaleString('pt-BR')} triângulos`;v3&&v3.set(T)}
+   catch(x){inf.textContent='⚠ '+x.message}},ms)}
+ function process(){const k=C.kind,src=C.src;if(!src)return;const px=P3.pixels(src,PHOTO_MAX[k]);let out;
+  if(k==='relief'||k==='litho'){const g=MESH.blur(MESH.gray(px),px.width,px.height,1),d=new Uint8ClampedArray(px.data.length);for(let i=0;i<g.length;i++){const v=Math.round(g[i]*255);d[4*i]=d[4*i+1]=d[4*i+2]=v;d[4*i+3]=255}out={width:px.width,height:px.height,data:d}}
+  if(k==='cartoon')out=MESH.cartoonize(px,{colors:C.opts.colors,outline:C.opts.outline});
+  if(k==='silhouette'){const m=MESH.silhouette(px,{threshold:C.opts.threshold??undefined,invert:C.opts.invert}),d=new Uint8ClampedArray(px.data.length);
+   for(let i=0;i<m.length;i++){const v=m[i]?0:255;d[4*i]=d[4*i+1]=d[4*i+2]=v;d[4*i+3]=m[i]?255:0}out={width:px.width,height:px.height,data:d}}
+  C.img=P3.png(out);C.processed=out;showImg();rebuild(0)}
+ async function save(){const b=$('[data-p3=save]',pp);if(!T.length)return msg('Nada para salvar ainda.');b.disabled=true;msg('Salvando…');
+  try{const i=P3.info(T),body={name:($('#p3n',pp).value.trim()||KINDS[C.kind][1]).slice(0,60),descr:$('#p3d',pp).value.trim().slice(0,600),kind:C.kind,
+    params:C.kind==='stl'?{}:MESH.cleanParams(C.kind,C.params),img:PHOTO_KINDS.includes(C.kind)?C.img:null,stl_b64:C.kind==='stl'?C.stlB64:null,
+    preview:V3D.thumb(T,160,'#c8c2b4'),size_mm:i.size,grams:i.grams,visibility:$('#p3v',pp).value};
+   const r=await api('/api/parts',{method:'POST',body:JSON.stringify(body)});toast('Peça salva na base!');scope='mine';setTab('base');detail(r.id)}
+  catch(x){msg('⚠ '+x.message)}finally{b.isConnected&&(b.disabled=false)}}
+ async function readDrawing(){const f=await P3.pick('image/*');if(!f)return;msg('Lendo o desenho com IA… (alguns segundos)');
+  try{const im=await P3.img(await P3.readURL(f)),px=P3.pixels(im,1600),cv=document.createElement('canvas');cv.width=px.width;cv.height=px.height;cv.getContext('2d').putImageData(px,0,0);
+   const hint=prompt('Alguma dica sobre o desenho? (opcional: unidade, qual vista, material)')||'';
+   const s=await api('/ai/drawing',{method:'POST',body:JSON.stringify({image:cv.toDataURL('image/jpeg',.85),hint})});
+   creator({kind:s.shape,params:{...MESH.cleanParams(s.shape,{}),...s.params},name:'Peça do desenho',descr:s.notes||'',vis:'private',opts:{},ai:s})}
+  catch(x){msg('⚠ '+x.message)}}
+
+ pp.oninput=e=>{const t=e.target;if(!C||!C.kind)return;
+  if(t.dataset.f){const f=t.dataset.f;C.params[f]=t.type==='checkbox'?t.checked:t.tagName==='SELECT'?t.value:t.value===''?undefined:+t.value;rebuild()}
+  if(t.dataset.h!=null){C.params.holes[+t.dataset.h][t.dataset.hk]=+t.value;rebuild()}
+  if(t.dataset.o){const o=t.dataset.o;C.opts[o]=t.type==='checkbox'?t.checked:o==='threshold'?(t.value===''?null:Math.min(1,Math.max(0,t.value/100))):+t.value;clearTimeout(C.pt);C.pt=setTimeout(process,300)}
+  if(t.id==='p3n')C.name=t.value;if(t.id==='p3d')C.descr=t.value;if(t.id==='p3v')C.vis=t.value};
+ pp.onchange=pp.oninput;
+ pp.onclick=async e=>{const t=e.target.closest('[data-p3],[data-pid],[data-k],[data-hx]');if(!t)return;const d=t.dataset;
+  try{
+   if(d.pid)return detail(+d.pid);
+   if(d.k){if(d.k==='ai')return readDrawing();return creator({kind:d.k,params:MESH.cleanParams(d.k==='stl'?'stl':d.k,{}),name:'',descr:'',vis:'private',opts:{colors:4,outline:true,threshold:null,invert:false}})}
+   if(d.hx!=null){C.params.holes.splice(+d.hx,1);holes();return rebuild()}
+   switch(d.p3){
+    case 'new':return setTab('new');
+    case 'back':return list();
+    case 'kinds':kill();return creator();
+    case 'hole':{const p=MESH.cleanParams('plate',C.params);C.params.holes.push({x:+(p.w/2).toFixed(1),y:+(p.d/2).toFixed(1),d:3});holes();return rebuild()}
+    case 'photo':{const f=await P3.pick('image/*');if(!f)return;C.src=await P3.img(await P3.readURL(f));if(!C.name)C.name=f.name.replace(/\.[^.]+$/,'').slice(0,60);$('#p3n',pp).value=C.name;return process()}
+    case 'stlfile':{const f=await P3.pick('.stl');if(!f)return;if(f.size>8e6)return msg('⚠ Arquivo grande demais (máx. 8 MB).');const buf=await f.arrayBuffer();C.stlT=P3.parseSTL(buf);
+     if(!C.stlT.length)return msg('⚠ Arquivo não parece ser um STL.');C.stlB64=P3.b64(buf);if(!C.name)C.name=f.name.replace(/\.stl$/i,'').slice(0,60);$('#p3n',pp).value=C.name;return rebuild(0)}
+    case 'save':return save();
+    case 'dl':return T.length?P3.saveSTL(T,$('#p3n',pp)?.value||C.detail?.name):msg('Nada para baixar ainda.');
+    case 'layers':{if(!C.processed)return;const L=MESH.cartoonLayers(C.params,C.processed);
+     return BM.download(BM.zip(L.map((x,i)=>({name:`cor-${i+1}-${x.color.slice(1)}.stl`,data:BM.stlBin(x.tris)}))),P3.slug(C.name)+'-cores.zip','application/zip')}
+    case 'stl':return P3.saveSTL(T,C.detail.name);
+    case 'order':return NET.order(C.detail);
+    case 'tweak':{const p=C.detail,px=p.img?P3.pixels(await P3.img(p.img)):null;kill();
+     return creator({kind:p.kind,params:{...MESH.cleanParams(p.kind,{}),...p.params},name:(p.name+' (ajustada)').slice(0,60),descr:p.descr,vis:'private',opts:{colors:4,outline:true,threshold:null,invert:false},img:p.img,processed:px})}
+    case 'vis':await api('/api/parts/'+C.detail.id,{method:'PATCH',body:JSON.stringify({visibility:C.detail.visibility==='public'?'private':'public'})});return detail(C.detail.id);
+    case 'del':if(confirm('Excluir esta peça da base?')){await api('/api/parts/'+C.detail.id,{method:'DELETE'});scope='mine';return setTab('base')}return}
+  }catch(x){msg('⚠ '+x.message)}};
+ pp.addEventListener('change',e=>{if(e.target.id==='p3s'){scope=e.target.value;list()}});
+ pp.addEventListener('keydown',e=>{if(e.target.id==='p3q'&&e.key==='Enter'){q=e.target.value.trim();list()}});
+ el.__detail=id=>{setTab('base');detail(id)};
+ setTab('base')}
+
+/* ======================= Rede 3D ======================= */
+const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
+ const ok=()=>!!LS.get('token');
+ const loadLeaflet=()=>leaflet||(leaflet=new Promise((res,rej)=>{if(window.L)return res(window.L);const c=document.createElement('link');c.rel='stylesheet';c.href='vendor/leaflet/leaflet.css';document.head.append(c);
+  const s=document.createElement('script');s.src='vendor/leaflet/leaflet.js';s.onload=()=>window.L?res(window.L):rej();s.onerror=()=>{leaflet=null;s.remove();rej()};document.head.append(s)}));
+ const myloc=()=>LS.get('myloc',null);
+ function open(t){const w=openWin(MODULES.find(m=>m.id==='net'));if(t)show(t)}
+ function mod(body){el=body;el.innerHTML=`<div class="tabs" role="tablist" style="margin:0 0 8px">${[['map','🗺️ Impressoras'],['mine','📦 Meus pedidos'],['printer','🖨️ Painel do impressor'],['wallet','💳 Carteira'],['me','🙋 Meu cadastro']].map(([k,t])=>`<button role="tab" data-nt="${k}">${t}</button>`).join('')}</div><div id="np"></div>`;
+  $('.tabs',el).onclick=e=>{const b=e.target.closest('[data-nt]');b&&show(b.dataset.nt)};el.__close=()=>{map&&map.remove();map=null;el=null};show(tab)}
+ function show(t){tab=t;if(!el)return;$$('[data-nt]',el).forEach(b=>b.setAttribute('aria-selected',b.dataset.nt===t));map&&map.remove();map=null;const np=$('#np',el);
+  if(!ok()){np.innerHTML='<p>Entre na sua conta (🔐) para usar a Rede 3D.</p>';return applyLang(np)}
+  ({map:mapTab,mine:()=>orders(np,'requester'),printer:()=>orders(np,'printer'),wallet:walletTab,me:meTab})[t](np)}
+ const say=(np,t)=>{const m=$('.nm',np);m?m.textContent=t:toast(t)};
+
+ /* ---------- mapa de impressoras ---------- */
+ async function mapTab(np){const loc=myloc();
+  np.innerHTML=`<div class="bar"><button class="b g" data-n="geo">📍 Usar minha localização</button><input id="ncity" placeholder="ou digite cidade / bairro" class="no-tr" style="flex:1" value="${esc(loc?.label||'')}"><button class="b g" data-n="city">Buscar</button></div>
+   <p class="hint nm">${loc?'Impressoras mais próximas de <b class="no-tr">'+esc(loc.label)+'</b>. A posição de cada impressora no mapa é aproximada (~1 km): o endereço exato não é mostrado.':'Informe onde você está para ver as impressoras mais próximas.'}</p>
+   <div id="nmap" class="nmap"></div><div id="nlist"><p class="hint">Carregando…</p></div>`;applyLang(np);
+  let rows=[];try{rows=await api('/api/printers/near'+(loc?`?lat=${loc.lat}&lon=${loc.lon}`:''))}catch(x){const l=$('#nlist',np);if(l)l.innerHTML=`<p>⚠ ${esc(x.message)}</p>`;return}
+  if(!$('#nlist',np))return;
+  $('#nlist',np).innerHTML=rows.length?rows.map(r=>`<div class="note prow" data-u="${r.user_id}"><div class="bar" style="margin:0"><b class="no-tr">🖨️ ${esc(r.name)}</b><span class="hint no-tr">${esc(r.city)}${r.region?' / '+esc(r.region):''}${r.km!=null?' · ≈ '+r.km+' km':''}</span><span class="hint">· ${r.done} entregas</span></div>
+    ${r.printers.map(p=>`<div class="hint no-tr">• ${esc(p.model)} (${esc(p.tech)})${p.volume[0]?` · ${p.volume.join('×')} mm`:''}${p.materials.length?' · '+esc(p.materials.join(', ')):''}${p.multicolor?' · multicor':''}</div>`).join('')}
+    ${r.about?`<div class="no-tr">${esc(r.about)}</div>`:''}${r.price_note?`<div class="hint no-tr">💰 ${esc(r.price_note)}</div>`:''}
+    <div class="bar" style="margin:6px 0 0"><span class="hint">Entrega: <span class="no-tr">${r.delivery.map(esc).join(', ')}</span></span>${r.mine?'<span class="hint">(você)</span>':`<button class="b" data-n="req" data-u="${r.user_id}">🖨️ Pedir impressão</button>`}</div></div>`).join(''):
+   '<p class="hint">Ainda não há impressoras cadastradas. Tem uma impressora 3D? Cadastre-a em 🙋 Meu cadastro.</p>';applyLang($('#nlist',np));
+  np.__rows=rows;drawMap($('#nmap',np),rows,loc)}
+ async function drawMap(box,rows,loc){try{const L=await loadLeaflet();if(!box.isConnected)return;
+   map=L.map(box,{attributionControl:true});L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
+   const pts=[];rows.forEach(r=>{const m=L.circleMarker([r.lat,r.lon],{radius:9,color:'#ff5a5f',fillOpacity:.7}).addTo(map).bindTooltip(r.name+(r.km!=null?` · ≈ ${r.km} km`:''));
+    m.on('click',()=>{const c=box.parentNode.querySelector(`.prow[data-u="${r.user_id}"]`);c&&(c.scrollIntoView({behavior:'smooth',block:'nearest'}),c.classList.add('hl'),setTimeout(()=>c.classList.remove('hl'),1500))});pts.push([r.lat,r.lon])});
+   if(loc){L.circleMarker([loc.lat,loc.lon],{radius:7,color:'#2d7ff9',fillOpacity:1}).addTo(map).bindTooltip('Você');pts.push([loc.lat,loc.lon])}
+   pts.length?map.fitBounds(pts,{maxZoom:12,padding:[24,24]}):map.setView([-15.8,-47.9],4)}
+  catch{svgMap(box,rows,loc)}}
+ // sem a biblioteca de mapa: esquema simples das posições relativas
+ function svgMap(box,rows,loc){const pts=rows.map(r=>[r.lon,r.lat,r]);if(loc)pts.push([loc.lon,loc.lat,null]);if(!pts.length){box.innerHTML='';box.style.display='none';return}
+  const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys),sx=x1-x0,sy=y1-y0,W=600,H=220,X=x=>sx?20+(x-x0)/sx*(W-40):W/2,Y=y=>sy?H-20-(y-y0)/sy*(H-40):H/2;
+  box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" class="no-tr" role="img" aria-label="Posição aproximada das impressoras">${pts.map(([x,y,r])=>r?`<circle cx="${X(x)}" cy="${Y(y)}" r="8" fill="#ff5a5f"><title>${esc(r.name)}</title></circle>`:`<circle cx="${X(x)}" cy="${Y(y)}" r="6" fill="#2d7ff9"><title>Você</title></circle>`).join('')}</svg>`}
+ async function locate(np,how){try{let loc;
+   if(how==='geo'){const p=await new Promise((ok,no)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(ok,()=>no(new Error('Localização negada pelo navegador')),{timeout:10000,maximumAge:6e5}):no(new Error('Navegador sem localização')));
+    loc={lat:+p.coords.latitude.toFixed(3),lon:+p.coords.longitude.toFixed(3),label:'minha localização'}}
+   else{const q=$('#ncity',np).value.trim();if(!q)return;const g=await api('/api/geo?q='+encodeURIComponent(q));loc={lat:g.lat,lon:g.lon,label:g.city||q}}
+   LS.set('myloc',loc);mapTab(np)}catch(x){say(np,'⚠ '+x.message)}}
+
+ /* ---------- pedir impressão ---------- */
+ let pendingPart=null;
+ function order(part){pendingPart=part;open('map');toast('Escolha uma impressora no mapa e clique em 🖨️ Pedir impressão.')}
+ async function requestDlg(np,uid){const r=(np.__rows||[]).find(x=>x.user_id===uid);if(!r)return;
+  const [mine,pub]=await Promise.all([api('/api/parts?scope=mine'),api('/api/parts?scope=public')]),all=[...mine,...pub.filter(p=>!mine.some(m=>m.id===p.id))];
+  if(!all.length)return toast('Crie ou escolha uma peça em 🧩 Peças 3D primeiro.');
+  const mats=[...new Set(r.printers.flatMap(p=>p.materials))],m=P3.modal(`<h2>🖨️ Pedir impressão a <span class="no-tr">${esc(r.name)}</span></h2>
+   <label class="fld"><span>Peça</span><select id="op" class="no-tr">${all.map(p=>`<option value="${p.id}"${pendingPart&&pendingPart.id===p.id?' selected':''}>${p.official?'⭐ ':''}${esc(p.name)}${p.size_mm?' ('+P3.fmt(p.size_mm)+')':''}</option>`).join('')}</select></label>
+   ${r.printers.length>1?`<label class="fld"><span>Impressora</span><select id="opr" class="no-tr"><option value="">Qualquer uma</option>${r.printers.map(p=>`<option value="${p.id}">${esc(p.model)}</option>`).join('')}</select></label>`:''}
+   <div class="frm2"><label>Quantidade<input id="oq" type="number" min="1" max="100" value="1"></label>
+   <label>Material<select id="om" class="no-tr"><option value="">Tanto faz</option>${mats.map(x=>`<option>${esc(x)}</option>`).join('')}</select></label>
+   <label>Cor<input id="oc" maxlength="30" class="no-tr" placeholder="ex.: vermelho"></label>
+   <label>Entrega<select id="od">${r.delivery.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select></label></div>
+   <label class="fld"><span>Observações</span><textarea id="on" rows="3" maxlength="800" class="no-tr" placeholder="Prazo, acabamento, uso da peça…"></textarea></label>
+   <p class="hint">O impressor responde com um orçamento em créditos. Você só paga (os créditos ficam reservados) quando aceitar; ele recebe quando ler o QR Code da entrega.</p>
+   <div class="bar"><button class="b k" id="ogo">📨 Enviar pedido</button></div>`);
+  $('#ogo',m.el).onclick=async e=>{e.target.disabled=true;try{const pr=$('#opr',m.el);
+   const res=await api('/api/orders',{method:'POST',body:JSON.stringify({printer_uid:uid,printer_id:pr&&pr.value?+pr.value:null,part_id:+$('#op',m.el).value,qty:+$('#oq',m.el).value||1,
+    material:$('#om',m.el).value,color:$('#oc',m.el).value.trim(),delivery:$('#od',m.el).value,notes:$('#on',m.el).value.trim()})});
+   pendingPart=null;m.close();toast('Pedido enviado! Acompanhe em 📦 Meus pedidos.');show('mine')}catch(x){e.target.disabled=false;toast(x.message)}}}
+
+ /* ---------- pedidos (solicitante e impressor) ---------- */
+ async function orders(np,role){np.innerHTML='<p class="hint">Carregando…</p>';
+  try{const rows=await api('/api/orders?role='+role);
+   np.innerHTML=(role==='printer'?`<p class="hint">Pedidos que chegaram para você. Orce, imprima e, na entrega, leia o QR Code de quem recebe: os créditos caem na sua carteira.</p>`:'')+`<p class="hint nm"></p>`+
+    (rows.length?rows.map(o=>{const s=OSTATUS[o.status]||['',o.status];return`<div class="note orow" data-o="${o.id}"><div class="bar" style="margin:0"><img class="othumb" alt="" ${o.preview?`src="${esc(o.preview)}"`:''}>
+     <span style="flex:1;min-width:0"><b class="no-tr">#${o.id} · ${esc(o.part_name)}</b> <span class="hint no-tr">× ${o.qty}</span><br>
+     <span class="hint">${role==='printer'?'de':'para'} <span class="no-tr">${esc(role==='printer'?o.requester_name:o.printer_name)}${o.printer_city&&role!=='printer'?' · '+esc(o.printer_city):''} · ${P3.date(o.created_at)}</span></span></span>
+     <span class="ost st-${o.status}"><span class="no-tr">${s[0]}</span> ${s[1]}</span>${o.price?`<b class="no-tr">${o.price} cr</b>`:''}</div></div>`}).join(''):
+     `<p class="hint">${role==='printer'?'Nenhum pedido recebido. Para receber, ative o perfil de impressor em 🙋 Meu cadastro.':'Você ainda não pediu impressões. Escolha uma impressora em 🗺️ Impressoras.'}</p>`);applyLang(np)}
+  catch(x){np.innerHTML=`<p>⚠ ${esc(x.message)}</p>`}}
+ async function orderDlg(id){let o;try{o=await api('/api/orders/'+id)}catch(x){return toast(x.message)}
+  const pr=o.role==='printer',s=OSTATUS[o.status]||['',o.status],qr=o.code?location.origin+'/#qr='+o.id+'.'+o.code:'';
+  const acts=pr?{requested:['quote','decline'],quoted:['quote','decline'],accepted:['printing','ready','deliver','pcancel'],printing:['ready','deliver','pcancel'],ready:['deliver','pcancel']}[o.status]||[]:
+   {requested:['rcancel'],quoted:['accept','rcancel'],accepted:['rcancel']}[o.status]||[];
+  const B={quote:'<button class="b g" data-a="quote">💬 Enviar orçamento</button>',decline:'<button class="b" style="background:#c0392b" data-a="decline">Recusar</button>',
+   printing:'<button class="b g" data-a="printing">🖨️ Comecei a imprimir</button>',ready:'<button class="b g" data-a="ready">📦 Está pronto</button>',
+   deliver:'<button class="b k" data-a="deliver">✅ Confirmar entrega (QR)</button>',pcancel:'<button class="b" style="background:#c0392b" data-a="cancel">Cancelar e devolver créditos</button>',
+   accept:`<button class="b k" data-a="accept">✅ Aceitar e pagar ${o.price} créditos</button>`,rcancel:'<button class="b" style="background:#c0392b" data-a="cancel">Cancelar pedido</button>'};
+  const m=P3.modal(`<h2>#<span class="no-tr">${o.id}</span> · <span class="no-tr">${esc(o.part_name)}</span></h2>
+   <p><span class="ost st-${o.status}"><span class="no-tr">${s[0]}</span> ${s[1]}</span></p>
+   <p class="hint">${pr?'Pedido de':'Impressor:'} <b class="no-tr">${esc(pr?o.requester_name:o.printer_name)}</b>${o.printer_model?' · <span class="no-tr">'+esc(o.printer_model)+'</span>':''} · quantidade <b class="no-tr">${o.qty}</b>${o.material?' · <span class="no-tr">'+esc(o.material)+'</span>':''}${o.color?' · <span class="no-tr">'+esc(o.color)+'</span>':''} · entrega: <span class="no-tr">${esc(o.delivery)}</span></p>
+   ${o.notes?`<p class="no-tr note">${esc(o.notes)}</p>`:''}
+   ${o.price?`<p>💰 Orçamento: <b class="no-tr">${o.price} créditos</b>${o.eta_days!=null?` · prazo <b class="no-tr">${o.eta_days}</b> dia(s)`:''}${o.quote_note?` · <span class="no-tr">${esc(o.quote_note)}</span>`:''}</p>`:''}
+   ${qr?`<div class="qrbox"><div class="qr no-tr">${QR.svg(qr,{label:'QR Code da entrega'})}</div><div><b>Código da entrega</b><div class="code no-tr">${o.code.slice(0,4)}-${o.code.slice(4)}</div>
+    <p class="hint">Quando receber a peça, mostre este QR Code (ou o código) ao impressor. Ao ler, ele confirma a entrega e recebe os créditos. Não mostre antes de receber.</p></div></div>`:''}
+   <div class="bar">${acts.map(a=>B[a]).join('')}${o.part_id?'<button class="b g" data-a="stl">⬇️ STL da peça</button>':''}</div><p class="hint nm"></p>
+   <h4 style="margin:10px 0 4px">💬 Conversa do pedido</h4><p class="hint">Combine aqui o endereço ou o ponto de entrega: ele não aparece em nenhum outro lugar.</p>
+   <div class="olog no-tr"></div><div class="bar"><input class="omsg" maxlength="1000" placeholder="Mensagem…" style="flex:1"><button class="b" data-a="msg">Enviar</button></div>`);
+  const log=$('.olog',m.el),loadMsgs=async()=>{try{const ms=await api(`/api/orders/${id}/messages`);log.innerHTML=ms.length?ms.map(x=>`<div class="${x.mine?'me':''}"><b>${esc(x.mine?'eu':x.author)}:</b> ${esc(x.body)}</div>`).join(''):'<span class="hint">Sem mensagens.</span>';log.scrollTop=1e9}catch{}};
+  loadMsgs();const iv=setInterval(()=>m.el.isConnected?loadMsgs():clearInterval(iv),15000);
+  const done=t=>{m.close();toast(t);show(tab)};
+  m.el.addEventListener('keydown',e=>{if(e.target.classList.contains('omsg')&&e.key==='Enter')m.el.querySelector('[data-a=msg]').click()});
+  m.el.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,nm=$('.nm',m.el);
+   try{
+    if(a==='msg'){const i=$('.omsg',m.el);if(!i.value.trim())return;await api(`/api/orders/${id}/messages`,{method:'POST',body:JSON.stringify({body:i.value})});i.value='';return loadMsgs()}
+    if(a==='stl'){nm.textContent='Gerando STL…';const p=await api('/api/parts/'+o.part_id);P3.saveSTL(await P3.tris(p),p.name);nm.textContent='';return}
+    if(a==='quote'){const price=+prompt('Preço em créditos (inteiro):',o.price||'');if(!(price>0))return;const eta=+prompt('Prazo em dias:',o.eta_days??3)||0,note=prompt('Observação do orçamento (opcional):',o.quote_note||'')||'';
+     await api(`/api/orders/${id}/quote`,{method:'POST',body:JSON.stringify({price:Math.round(price),eta_days:Math.round(eta),note})});return done('Orçamento enviado.')}
+    if(a==='decline'){if(confirm('Recusar este pedido?')){await api(`/api/orders/${id}/decline`,{method:'POST'});done('Pedido recusado.')}return}
+    if(a==='printing'||a==='ready'){await api(`/api/orders/${id}/status`,{method:'POST',body:JSON.stringify({status:a})});return done('Status atualizado.')}
+    if(a==='accept'){if(!confirm(`Reservar ${o.price} créditos da sua carteira para este pedido?`))return;await api(`/api/orders/${id}/accept`,{method:'POST'});m.close();toast('Pedido pago! Os créditos ficam reservados até a entrega.');show('mine');return orderDlg(id)}
+    if(a==='cancel'){if(confirm(o.status==='requested'||o.status==='quoted'?'Cancelar o pedido?':'Cancelar? Os créditos reservados voltam para quem pediu.')){await api(`/api/orders/${id}/cancel`,{method:'POST'});done('Pedido cancelado.')}return}
+    if(a==='deliver'){m.close();return deliverDlg(id)}
+   }catch(x){nm.textContent='⚠ '+x.message}})}
+ // impressor confirma a entrega: lê o QR com a câmera (se o navegador souber ler QR) ou digita o código
+ function deliverDlg(id,code0=''){const canScan='BarcodeDetector' in window&&navigator.mediaDevices;
+  const m=P3.modal(`<h2>✅ Confirmar entrega do pedido #<span class="no-tr">${id}</span></h2><p>Peça para quem recebeu mostrar o QR Code do pedido (em 📦 Meus pedidos).</p>
+   ${canScan?'<div class="bar"><button class="b g" data-s="1">📷 Ler QR Code com a câmera</button></div><video class="scan" playsinline muted hidden></video>':
+    '<p class="hint">Dica: aponte a câmera do celular para o QR. O link abre o blinknbrick e confirma a entrega na sua conta.</p>'}
+   <div class="bar"><input class="dcode no-tr" maxlength="12" placeholder="ou digite o código (ex.: ABCD-2345)" value="${esc(code0)}" style="flex:1;text-transform:uppercase"><button class="b k" data-d="1">Confirmar</button></div><p class="hint nm"></p>`);
+  let stream=null,stop=()=>{stream&&stream.getTracks().forEach(t=>t.stop());stream=null};m.el.__close=stop;
+  const go=async code=>{const nm=$('.nm',m.el);try{const r=await api(`/api/orders/${id}/deliver`,{method:'POST',body:JSON.stringify({code})});stop();m.close();
+   toast(r.already?'Esta entrega já estava confirmada.':`Entrega confirmada! +${r.credited} créditos na sua carteira.`);show('printer')}catch(x){nm.textContent='⚠ '+x.message}};
+  m.el.addEventListener('click',async e=>{if(e.target.closest('[data-d]'))return go($('.dcode',m.el).value);
+   if(e.target.closest('[data-s]')){const v=$('.scan',m.el);try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});v.srcObject=stream;v.hidden=false;await v.play();
+     const det=new BarcodeDetector({formats:['qr_code']}),tick=async()=>{if(!stream)return;try{const c=await det.detect(v);if(c.length){const raw=c[0].rawValue,mm=/#qr=(\d+)\.([A-Z0-9]+)/i.exec(raw);
+       if(mm&&+mm[1]!==id){$('.nm',m.el).textContent='⚠ Este QR é de outro pedido (#'+mm[1]+').';}else{stop();v.hidden=true;$('.dcode',m.el).value=mm?mm[2]:raw;return go(mm?mm[2]:raw)}}}catch{}setTimeout(tick,250)};tick()}
+    catch(x){$('.nm',m.el).textContent='⚠ Câmera indisponível: '+x.message}}})}
+
+ /* ---------- carteira ---------- */
+ async function walletTab(np){np.innerHTML='<p class="hint">Carregando…</p>';
+  try{const w=await api('/api/wallet'),money=c=>(c/100).toLocaleString('pt-BR',{style:'currency',currency:w.currency.toUpperCase()}),K={purchase:'🛒 Compra',hold:'🔒 Reserva',refund:'↩️ Devolução',earn:'🖨️ Impressão entregue',admin:'🛠️ Ajuste'};
+   np.innerHTML=`<div class="wal"><div><span class="hint">Saldo disponível</span><b class="no-tr">${w.balance} cr</b></div><div><span class="hint">Reservado em pedidos</span><b class="no-tr">${w.held} cr</b></div><div><span class="hint">A receber (impressões)</span><b class="no-tr">${w.incoming} cr</b></div></div>
+    <h4>🛒 Comprar créditos</h4>${w.stripe?`<div class="bar">${w.packs.map(p=>`<button class="b k" data-buy="${p.id}"><span class="no-tr">${p.credits} cr · ${money(p.cents)}</span></button>`).join('')}</div><p class="hint">Pagamento seguro pelo Stripe (cartão e outros meios do Stripe). Os créditos entram assim que o pagamento é confirmado.</p>`:
+     '<p class="hint">A compra de créditos ainda não está ativa neste servidor.</p>'}<p class="hint nm"></p>
+    ${P3.role()==='admin'?`<h4>🛠️ Admin: adicionar ou tirar créditos</h4><div class="bar"><input id="ge" type="email" placeholder="e-mail" class="no-tr"><input id="ga" type="number" placeholder="créditos (+/−)" style="width:120px"><input id="gn" placeholder="motivo" class="no-tr"><button class="b g" data-n="grant">Lançar</button></div>`:''}
+    <h4>📜 Extrato</h4>${w.tx.length?`<table class="tx"><tbody>${w.tx.map(t=>`<tr><td class="no-tr">${P3.date(t.created_at)}</td><td>${K[t.kind]||t.kind}${t.order_id?' <span class="no-tr">#'+t.order_id+'</span>':''}</td><td class="no-tr ${t.amount<0?'neg':'pos'}">${t.amount>0?'+':''}${t.amount}</td></tr>`).join('')}</tbody></table>`:'<p class="hint">Sem movimentações.</p>'}`;applyLang(np)}
+  catch(x){np.innerHTML=`<p>⚠ ${esc(x.message)}</p>`}}
+
+ /* ---------- meu cadastro (maker / impressor) ---------- */
+ async function meTab(np){np.innerHTML='<p class="hint">Carregando…</p>';let M;try{M=await api('/api/maker/me')}catch(x){np.innerHTML=`<p>⚠ ${esc(x.message)}</p>`;return}
+  const D={retirada:'🏠 Retirada no local',entrega:'🛵 Entrega em mãos',correio:'📮 Correio'};
+  np.innerHTML=`<label class="ck"><input type="checkbox" id="mk"${M.is_maker?' checked':''}> <b>🧑‍🎨 Sou maker</b> <span class="hint">: publico peças na base pública</span></label>
+   <label class="ck"><input type="checkbox" id="mp"${M.is_printer?' checked':''}> <b>🖨️ Tenho impressora 3D</b> <span class="hint">: recebo pedidos de impressão</span></label>
+   <div id="mpx"${M.is_printer?'':' hidden'}>
+    <label class="ck"><input type="checkbox" id="ma"${M.accepting?' checked':''}> Aceitando pedidos agora</label>
+    <label class="fld"><span>Endereço da impressora <span class="hint">(fica só no seu cadastro: ninguém vê)</span></span><input id="mad" maxlength="300" class="no-tr" value="${esc(M.address)}" placeholder="Rua, número, bairro"></label>
+    <div class="frm2"><label>Cidade<input id="mci" maxlength="80" class="no-tr" value="${esc(M.city)}"></label><label>Estado<input id="mre" maxlength="80" class="no-tr" value="${esc(M.region)}"></label></div>
+    <div class="bar"><button class="b g" data-n="mgeo">📍 Usar minha localização</button><button class="b g" data-n="maddr">🔎 Localizar pelo endereço</button><span class="hint no-tr" id="mll">${M.lat!=null?`📌 ${(+M.lat).toFixed(5)}, ${(+M.lon).toFixed(5)}`:'sem posição'}</span></div>
+    <div id="mmap" class="nmap"></div><p class="hint">Clique no mapa para acertar o ponto. Os outros usuários veem só uma posição aproximada (~1 km) e a cidade.</p>
+    <div class="bar">${Object.entries(D).map(([k,t])=>`<label class="ck"><input type="checkbox" data-dv="${k}"${(M.delivery.length?M.delivery:['retirada']).includes(k)?' checked':''}> ${t}</label>`).join('')}</div>
+    <label class="fld"><span>Sobre o seu serviço</span><textarea id="mab" rows="2" maxlength="500" class="no-tr">${esc(M.about)}</textarea></label>
+    <label class="fld"><span>Referência de preço</span><input id="mpn" maxlength="200" class="no-tr" value="${esc(M.price_note)}" placeholder="ex.: a partir de 5 créditos por peça pequena"></label></div>
+   <div class="bar"><button class="b k" data-n="msave">💾 Salvar cadastro</button></div><p class="hint nm"></p>
+   <div id="mpr"${M.is_printer?'':' hidden'}><h4>🖨️ Minhas impressoras</h4>${M.printers.map(p=>`<div class="note"><b class="no-tr">${esc(p.model)}</b> <span class="hint no-tr">${esc(p.tech)}${p.volume[0]?' · '+p.volume.join('×')+' mm':''}${p.materials.length?' · '+esc(p.materials.join(', ')):''}${p.multicolor?' · multicor':''}${p.active?'':' · pausada'}</span>
+    <button class="b g" data-pe="${p.id}">Editar</button> <button class="b" style="background:#c0392b" data-pd="${p.id}">Remover</button></div>`).join('')||'<p class="hint">Nenhuma impressora ainda.</p>'}
+    <button class="b g" data-pe="new">➕ Adicionar impressora</button></div>`;applyLang(np);
+  const pos={lat:M.lat,lon:M.lon},mark=()=>{$('#mll',np).textContent=pos.lat!=null?`📌 ${(+pos.lat).toFixed(5)}, ${(+pos.lon).toFixed(5)}`:'sem posição';if(np.__pin)np.__pin.setLatLng([pos.lat,pos.lon]);else if(map&&pos.lat!=null)np.__pin=window.L.circleMarker([pos.lat,pos.lon],{radius:8,color:'#ff5a5f',fillOpacity:.9}).addTo(map);map&&pos.lat!=null&&map.setView([pos.lat,pos.lon],15)};
+  np.__pos=pos;np.__mark=mark;np.__M=M;
+  const mm=()=>{if(!$('#mmap',np)||$('#mpx',np).hidden||map)return;loadLeaflet().then(L=>{if(!$('#mmap',np))return;map=L.map($('#mmap',np));L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+   map.setView(pos.lat!=null?[pos.lat,pos.lon]:[-15.8,-47.9],pos.lat!=null?15:4);map.on('click',e=>{pos.lat=+e.latlng.lat.toFixed(6);pos.lon=+e.latlng.lng.toFixed(6);mark()});mark()}).catch(()=>{$('#mmap',np).style.display='none'})};
+  mm();np.__mm=mm;
+  np.onchange=e=>{if(e.target.id==='mp'){$('#mpx',np).hidden=$('#mpr',np).hidden=!e.target.checked;mm()}}}
+ function printerDlg(np,p){const T={FDM:'FDM (filamento)',SLA:'SLA / resina',SLS:'SLS (pó)',outra:'Outra'};p=p||{model:'',tech:'FDM',materials:['PLA'],volume:[220,220,250],nozzle:.4,multicolor:false,active:true};
+  const m=P3.modal(`<h2>🖨️ ${p.id?'Editar':'Adicionar'} impressora</h2><label class="fld"><span>Modelo</span><input id="pm" maxlength="80" class="no-tr" value="${esc(p.model)}" placeholder="ex.: Bambu Lab A1, Creality Ender 3 V3, Prusa MK4"></label>
+   <div class="frm2"><label>Tecnologia<select id="pt">${Object.entries(T).map(([k,t])=>`<option value="${k}"${p.tech===k?' selected':''}>${t}</option>`).join('')}</select></label><label>Bico (mm)<input id="pz" type="number" step=".05" min="0" max="5" value="${p.nozzle}"></label>
+   <label>Volume X (mm)<input id="px" type="number" min="0" max="2000" value="${p.volume[0]}"></label><label>Volume Y (mm)<input id="py" type="number" min="0" max="2000" value="${p.volume[1]}"></label><label>Volume Z (mm)<input id="pzz" type="number" min="0" max="2000" value="${p.volume[2]}"></label></div>
+   <label class="fld"><span>Materiais <span class="hint">(separe por vírgula)</span></span><input id="pma" class="no-tr" value="${esc(p.materials.join(', '))}" placeholder="PLA, PETG, TPU, ABS"></label>
+   <label class="ck"><input type="checkbox" id="pmc"${p.multicolor?' checked':''}> Imprime em várias cores (AMS/MMU)</label> <label class="ck"><input type="checkbox" id="pac"${p.active?' checked':''}> Disponível</label>
+   <div class="bar"><button class="b k" id="psv">💾 Salvar</button></div><p class="hint nm"></p>`);
+  $('#psv',m.el).onclick=async()=>{const b={model:$('#pm',m.el).value.trim(),tech:$('#pt',m.el).value,materials:$('#pma',m.el).value.split(',').map(s=>s.trim()).filter(Boolean).slice(0,12),
+   vol_x:+$('#px',m.el).value||0,vol_y:+$('#py',m.el).value||0,vol_z:+$('#pzz',m.el).value||0,nozzle:+$('#pz',m.el).value||0,multicolor:$('#pmc',m.el).checked,active:$('#pac',m.el).checked};
+   try{await api('/api/maker/printers'+(p.id?'/'+p.id:''),{method:p.id?'PUT':'POST',body:JSON.stringify(b)});m.close();show('me')}catch(x){$('.nm',m.el).textContent='⚠ '+x.message}}}
+ async function saveMe(np){const pos=np.__pos,dv=$$('[data-dv]',np).filter(x=>x.checked).map(x=>x.dataset.dv);
+  const b={is_maker:$('#mk',np).checked,is_printer:$('#mp',np).checked,accepting:$('#ma',np).checked,address:$('#mad',np).value,city:$('#mci',np).value,region:$('#mre',np).value,
+   lat:pos.lat,lon:pos.lon,delivery:dv,about:$('#mab',np).value,price_note:$('#mpn',np).value};
+  try{const r=await api('/api/maker/me',{method:'PUT',body:JSON.stringify(b)});say(np,'✅ Cadastro salvo.');
+   if(r.is_printer&&!r.printers.length)setTimeout(()=>printerDlg(np),300);else setTimeout(()=>show('me'),600)}catch(x){say(np,'⚠ '+x.message)}}
+
+ /* ---------- eventos ---------- */
+ document.addEventListener('click',async e=>{if(!el||!el.contains(e.target))return;const np=$('#np',el),b=e.target.closest('[data-n],[data-o],[data-buy],[data-pe],[data-pd]');if(!b)return;const d=b.dataset;
+  try{
+   if(d.o)return orderDlg(+d.o);
+   if(d.buy){b.disabled=true;const r=await api('/api/wallet/checkout',{method:'POST',body:JSON.stringify({pack:d.buy})});location.href=r.url;return}
+   if(d.pe)return printerDlg(np,d.pe==='new'?null:np.__M.printers.find(p=>p.id===+d.pe));
+   if(d.pd){if(confirm('Remover esta impressora?')){await api('/api/maker/printers/'+d.pd,{method:'DELETE'});show('me')}return}
+   switch(d.n){
+    case 'geo':case 'city':return locate(np,d.n);
+    case 'req':return requestDlg(np,+d.u);
+    case 'grant':{const r=await api('/api/admin/credits',{method:'POST',body:JSON.stringify({email:$('#ge',np).value.trim(),amount:Math.round(+$('#ga',np).value),note:$('#gn',np).value})});toast('Lançado. Saldo do usuário: '+r.balance);return show('wallet')}
+    case 'mgeo':{const p=await new Promise((ok,no)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(ok,()=>no(new Error('Localização negada pelo navegador')),{enableHighAccuracy:true,timeout:15000}):no(new Error('Navegador sem localização')));
+     np.__pos.lat=+p.coords.latitude.toFixed(6);np.__pos.lon=+p.coords.longitude.toFixed(6);return np.__mark()}
+    case 'maddr':{const q=[$('#mad',np).value,$('#mci',np).value,$('#mre',np).value].filter(Boolean).join(', ');if(!q)return say(np,'Preencha endereço e cidade.');
+     const g=await api('/api/geo?q='+encodeURIComponent(q));np.__pos.lat=g.lat;np.__pos.lon=g.lon;if(!$('#mci',np).value)$('#mci',np).value=g.city;if(!$('#mre',np).value)$('#mre',np).value=g.region;
+     say(np,'📍 Ponto aproximado do endereço: ajuste clicando no mapa se precisar.');return np.__mark()}
+    case 'msave':return saveMe(np)}
+  }catch(x){say(np,'⚠ '+x.message);b.disabled=false}});
+ document.addEventListener('keydown',e=>{if(el&&e.target.id==='ncity'&&e.key==='Enter')locate($('#np',el),'city')});
+
+ /* ---------- links: QR da entrega e volta do Stripe ---------- */
+ function hash(h){let m=/^#qr=(\d{1,9})\.([A-Za-z0-9]{4,12})$/.exec(h);
+  if(m){history.replaceState(null,'',location.pathname);if(!ok()){toast('Entre na sua conta (🔐) e abra o link do QR de novo.');return true}
+   open('printer');api('/api/orders/'+m[1]).then(o=>o.role==='printer'?deliverDlg(+m[1],m[2]):toast('Este QR é para o impressor do pedido ler na entrega.')).catch(x=>toast(x.message));return true}
+  m=/^#wallet=(ok|cancel)(?:&sid=(cs_[A-Za-z0-9_]+))?$/.exec(h);
+  if(m){history.replaceState(null,'',location.pathname);open('wallet');
+   if(m[1]==='ok'&&m[2]&&ok())api('/api/wallet/confirm',{method:'POST',body:JSON.stringify({session_id:m[2]})}).then(r=>{toast(r.paid?'Pagamento confirmado! Créditos adicionados.':'Pagamento ainda não confirmado; os créditos entram assim que o Stripe avisar.');show('wallet')}).catch(x=>toast(x.message));
+   else if(m[1]==='cancel')toast('Compra cancelada.');return true}
+  return false}
+
+ /* ---------- avisos: pedidos novos (impressor) e orçamentos recebidos (solicitante) ---------- */
+ let seen=null;async function poll(){if(!ok())return;try{const [a,b]=await Promise.all([api('/api/orders?role=printer'),api('/api/orders?role=requester')]),
+   n={req:a.filter(o=>o.status==='requested').length,quo:b.filter(o=>o.status==='quoted').length};
+   if(seen){if(n.req>seen.req)toast(`🖨️ Novo pedido de impressão! Veja em Rede 3D → Painel do impressor.`);if(n.quo>seen.quo)toast(`💬 Você recebeu um orçamento! Veja em Rede 3D → Meus pedidos.`)}seen=n}catch{}}
+ setInterval(poll,60000);setTimeout(poll,4000);
+ return{mod,open,show,order,hash}})();
+
+const MARKET_MODULES=[
+ {id:'parts',icon:'🧩',title:'Peças 3D',color:'#16a085',w:820,h:600,render:partsMod},
+ {id:'net',icon:'🛰️',title:'Rede 3D',color:'#2c3e50',w:760,h:620,render:b=>NET.mod(b)}];
