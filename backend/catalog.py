@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS ldraw_files(name TEXT PRIMARY KEY, body TEXT, fetched
 CREATE TABLE IF NOT EXISTS ldraw_mesh(part TEXT PRIMARY KEY, data BYTEA NOT NULL, created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS inventory(
   user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE, part_num TEXT NOT NULL, color_id INT NOT NULL DEFAULT 71,
-  qty INT NOT NULL CHECK(qty > 0), updated_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY(user_id, part_num, color_id));
+  qty INT NOT NULL CHECK(qty >= 0), updated_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY(user_id, part_num, color_id));
 CREATE TABLE IF NOT EXISTS builds(
   id SERIAL PRIMARY KEY, user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL,
   data JSONB NOT NULL, created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now());
@@ -431,9 +431,13 @@ async def inv_add(b: InvIn, c=Depends(core.need("builder"))):
         raise HTTPException(404, "Peça fora do catálogo")
     if await pool().fetchval("SELECT count(*) FROM inventory WHERE user_id=$1", uid) >= 5000:
         raise HTTPException(429, "Repertório cheio (5000 itens)")
-    q = await pool().fetchval(
-        "INSERT INTO inventory(user_id,part_num,color_id,qty) VALUES($1,$2,$3,GREATEST($4,1)) ON CONFLICT(user_id,part_num,color_id) "
-        "DO UPDATE SET qty=LEAST(inventory.qty+$4,100000),updated_at=now() RETURNING qty", uid, b.part_num, b.color_id, b.qty)
+    if b.qty > 0:
+        q = await pool().fetchval(
+            "INSERT INTO inventory(user_id,part_num,color_id,qty) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,part_num,color_id) "
+            "DO UPDATE SET qty=LEAST(inventory.qty+$4,100000),updated_at=now() RETURNING qty", uid, b.part_num, b.color_id, b.qty)
+    else:  # tirar peças: nunca cria linha nem fica negativo
+        q = await pool().fetchval("UPDATE inventory SET qty=GREATEST(qty+$4,0),updated_at=now() WHERE user_id=$1 AND part_num=$2 AND color_id=$3 "
+                                  "RETURNING qty", uid, b.part_num, b.color_id, b.qty) or 0
     if q <= 0:
         await pool().execute("DELETE FROM inventory WHERE user_id=$1 AND part_num=$2 AND color_id=$3", uid, b.part_num, b.color_id)
         q = 0
