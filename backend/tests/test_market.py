@@ -135,7 +135,7 @@ def test_stripe_webhook_credits_once(client):
     rh = user(client)
     uid = client.get("/api/video/token", params={"room": "x"}, headers=rh).json()["uid"]
     ev = {"type": "checkout.session.completed", "data": {"object": {"id": "cs_test_" + uuid.uuid4().hex, "payment_status": "paid",
-                                                                   "metadata": {"user_id": str(uid), "credits": "50"}}}}
+                                                                   "metadata": {"app": "blinknbrick", "user_id": str(uid), "credits": "50"}}}}
     body = json.dumps(ev).encode()
     t = int(time.time())
     sig = hmac.new(b"whsec_teste", f"{t}.".encode() + body, hashlib.sha256).hexdigest()
@@ -152,3 +152,40 @@ def test_stripe_signature_tolerance():
     assert market.stripe_sig_ok(body, f"t={t},v1={sig}", "k", now=t + 10)
     assert not market.stripe_sig_ok(body, f"t={t},v1={sig}", "k", now=t + 1000)
     assert not market.stripe_sig_ok(body, f"t={t},v1={sig}", "outra", now=t)
+
+
+def _signed(ev):
+    body, t = json.dumps(ev).encode(), int(time.time())
+    sig = hmac.new(b"whsec_teste", f"{t}.".encode() + body, hashlib.sha256).hexdigest()
+    return body, {"stripe-signature": f"t={t},v1={sig}", "content-type": "application/json"}
+
+
+def test_stripe_ignores_payments_of_other_apps(client):
+    """A conta Stripe é a mesma do APPET: pagamento sem metadata.app=blinknbrick não credita nada aqui."""
+    rh = user(client)
+    uid = client.get("/api/video/token", params={"room": "x"}, headers=rh).json()["uid"]
+    obj = {"id": "cs_test_" + uuid.uuid4().hex, "payment_status": "paid", "client_reference_id": "pedido-appet",
+           "metadata": {"userId": str(uid), "user_id": str(uid), "credits": "100", "orderId": "pedido-appet"}}
+    body, hdr = _signed({"type": "checkout.session.completed", "data": {"object": obj}})
+    assert client.post("/api/stripe/webhook", content=body, headers=hdr).status_code == 200
+    assert client.get("/api/wallet", headers=rh).json()["balance"] == 0
+
+
+def test_checkout_needs_payment_config(client):
+    assert client.post("/api/wallet/checkout", headers=user(client), json={"pack": "20"}).status_code == 503
+
+
+def test_mercadopago_credit_checks_amount_and_account(client, monkeypatch):
+    rh = user(client)
+    uid = client.get("/api/video/token", params={"room": "x"}, headers=rh).json()["uid"]
+    monkeypatch.setattr(market, "MP_TOKEN", "TEST-token")
+    pays = {"1": {"id": 1, "status": "approved", "transaction_amount": 20.0, "external_reference": f"bnb:{uid}:20:ab12"},
+            "2": {"id": 2, "status": "approved", "transaction_amount": 1.0, "external_reference": f"bnb:{uid}:20:cd34"},   # valor adulterado
+            "3": {"id": 3, "status": "approved", "transaction_amount": 20.0, "external_reference": "pedido-appet"}}
+    async def fake(pid):
+        return pays[pid]
+    monkeypatch.setattr(market, "mp_payment", fake)
+    for pid in ("1", "1", "2", "3"):
+        assert client.post("/api/wallet/webhook/mercadopago", params={"type": "payment", "data.id": pid}).status_code == 200
+    assert client.get("/api/wallet", headers=rh).json()["balance"] == 20
+    assert client.post("/api/wallet/confirm-mp", headers=user(client), json={"payment_id": "1"}).status_code == 403

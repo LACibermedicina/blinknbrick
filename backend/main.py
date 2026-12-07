@@ -11,7 +11,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 import agora
 
-VERSION = os.getenv("APP_VERSION", "0.3.0-alpha")
+VERSION = os.getenv("APP_VERSION", "0.3.1-alpha")
 JWT_SECRET = os.environ["JWT_SECRET"]
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").lower()
 ALLOWED_ORIGIN = os.getenv("ALLOWED_ORIGIN", "")
