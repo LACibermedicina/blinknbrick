@@ -1,0 +1,809 @@
+"""Rede 3D: makers e impressores, base de peças customizadas, pedidos de impressão com reserva de créditos,
+entrega confirmada por QR e carteira com compra de créditos pelo Stripe.
+
+Privacidade (LGPD): o endereço exato e a coordenada exata do impressor ficam só no cadastro dele.
+Os outros usuários veem a cidade e uma posição aproximada (grade de ~1 km com deslocamento fixo por usuário),
+e a distância é calculada a partir dessa posição aproximada. O endereço de entrega é combinado no chat do pedido.
+
+Créditos: livro-caixa em credit_tx (saldo = soma). Ao aceitar o orçamento, o solicitante tem o valor reservado
+(lançamento 'hold'); ao ler o QR da entrega, o impressor recebe ('earn'); cancelamentos devolvem ('refund').
+"""
+import base64, binascii, hashlib, hmac, json, math, os, re, secrets, time
+
+import asyncpg, httpx
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+
+import main as core  # importado no fim de main.py: pool, need, txt e JWT_SECRET já existem
+
+router = APIRouter(prefix="/api")
+
+STRIPE_KEY = os.getenv("STRIPE_SECRET_KEY", "").strip()
+STRIPE_WHSEC = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
+CURRENCY = os.getenv("STRIPE_CURRENCY", "brl").strip().lower() or "brl"
+PUBLIC_URL = (os.getenv("PUBLIC_URL") or os.getenv("ALLOWED_ORIGIN") or "").rstrip("/")
+GEO_UA = f"blinknbrick/0.3 ({os.getenv('ADMIN_EMAIL', 'admin')})"
+
+
+def _packs(raw: str) -> dict[str, dict]:
+    """CREDIT_PACKS="20:2000,50:4800" = créditos:preço em centavos."""
+    out = {}
+    for item in raw.split(","):
+        try:
+            cr, cents = (int(x) for x in item.strip().split(":"))
+        except ValueError:
+            continue
+        if 0 < cr <= 100_000 and 50 <= cents <= 10_000_000:
+            out[str(cr)] = {"id": str(cr), "credits": cr, "cents": cents}
+    return out
+
+
+PACKS = _packs(os.getenv("CREDIT_PACKS", "20:2000,50:4800,100:9000"))
+PART_KINDS = {"plate", "cylinder", "tube", "brick", "relief", "litho", "cartoon", "silhouette", "stl", "slope_window", "hinge_plate"}
+IMG_KINDS = {"relief", "litho", "cartoon", "silhouette"}
+TECHS = {"FDM", "SLA", "SLS", "outra"}
+DELIVERY = {"retirada", "entrega", "correio"}
+ACTIVE = ("accepted", "printing", "ready")        # pedidos com créditos reservados
+OPEN = ("requested", "quoted") + ACTIVE
+MAX_PARTS, MAX_PRINTERS, MAX_OPEN_REQ = 200, 10, 30
+CODE_ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+DATAURL = re.compile(r"^data:image/(png|jpeg);base64,[A-Za-z0-9+/=]+$")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS makers(
+  user_id INT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  is_maker BOOL NOT NULL DEFAULT false, is_printer BOOL NOT NULL DEFAULT false, accepting BOOL NOT NULL DEFAULT true,
+  address TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '',
+  lat DOUBLE PRECISION, lon DOUBLE PRECISION, pub_lat DOUBLE PRECISION, pub_lon DOUBLE PRECISION,
+  delivery JSONB NOT NULL DEFAULT '[]', about TEXT NOT NULL DEFAULT '', price_note TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ DEFAULT now());
+CREATE TABLE IF NOT EXISTS printers(
+  id SERIAL PRIMARY KEY, user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  model TEXT NOT NULL, tech TEXT NOT NULL DEFAULT 'FDM', materials JSONB NOT NULL DEFAULT '[]',
+  vol_x INT NOT NULL DEFAULT 0, vol_y INT NOT NULL DEFAULT 0, vol_z INT NOT NULL DEFAULT 0, nozzle REAL NOT NULL DEFAULT 0.4,
+  multicolor BOOL NOT NULL DEFAULT false, active BOOL NOT NULL DEFAULT true, created_at TIMESTAMPTZ DEFAULT now());
+CREATE TABLE IF NOT EXISTS parts(
+  id SERIAL PRIMARY KEY, owner_id INT REFERENCES users(id) ON DELETE CASCADE, sys_key TEXT UNIQUE,
+  name TEXT NOT NULL, descr TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, params JSONB NOT NULL DEFAULT '{}',
+  img TEXT, stl BYTEA, preview TEXT, size_mm JSONB, grams REAL,
+  visibility TEXT NOT NULL DEFAULT 'private' CHECK(visibility IN ('private','public')),
+  created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now());
+CREATE INDEX IF NOT EXISTS parts_pub ON parts(visibility, created_at DESC);
+CREATE TABLE IF NOT EXISTS print_orders(
+  id SERIAL PRIMARY KEY,
+  requester_id INT REFERENCES users(id) ON DELETE SET NULL, printer_uid INT REFERENCES users(id) ON DELETE SET NULL,
+  printer_id INT REFERENCES printers(id) ON DELETE SET NULL, part_id INT REFERENCES parts(id) ON DELETE SET NULL,
+  part_name TEXT NOT NULL, qty INT NOT NULL DEFAULT 1, material TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '', delivery TEXT NOT NULL DEFAULT 'retirada',
+  status TEXT NOT NULL DEFAULT 'requested', price INT, eta_days INT, quote_note TEXT NOT NULL DEFAULT '',
+  code TEXT, code_tries INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now(), delivered_at TIMESTAMPTZ);
+CREATE INDEX IF NOT EXISTS orders_req ON print_orders(requester_id, id DESC);
+CREATE INDEX IF NOT EXISTS orders_prn ON print_orders(printer_uid, id DESC);
+CREATE TABLE IF NOT EXISTS order_msgs(
+  id SERIAL PRIMARY KEY, order_id INT NOT NULL REFERENCES print_orders(id) ON DELETE CASCADE,
+  user_id INT REFERENCES users(id) ON DELETE SET NULL, body TEXT NOT NULL, created_at TIMESTAMPTZ DEFAULT now());
+CREATE TABLE IF NOT EXISTS credit_tx(
+  id SERIAL PRIMARY KEY, user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE, amount INT NOT NULL,
+  kind TEXT NOT NULL, order_id INT REFERENCES print_orders(id) ON DELETE SET NULL, ref TEXT UNIQUE,
+  note TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ DEFAULT now());
+CREATE INDEX IF NOT EXISTS credit_user ON credit_tx(user_id, id DESC);
+"""
+
+NAME_SQL = "COALESCE(NULLIF((SELECT display_name FROM profiles WHERE user_id={0}),''),'Construtor #'||{0})"
+
+
+def uid_of(c) -> int:
+    return int(c["sub"])
+
+
+def pool():
+    return core.pool
+
+
+# ---------- localização aproximada ----------
+def public_coords(uid: int, lat: float, lon: float) -> tuple[float, float]:
+    """Centro de uma grade de 0,01° (~1,1 km) + deslocamento fixo por usuário (até ~0,4 km): não revela a casa."""
+    h = hashlib.sha256(f"{uid}:{core.JWT_SECRET}".encode()).digest()
+    jx, jy = (h[0] / 255 - .5) * .008, (h[1] / 255 - .5) * .008
+    return round(round(lat / .01) * .01 + jy, 5), round(round(lon / .01) * .01 + jx, 5)
+
+
+def km(a_lat, a_lon, b_lat, b_lon) -> float:
+    p = math.pi / 180
+    h = (math.sin((b_lat - a_lat) * p / 2) ** 2
+         + math.cos(a_lat * p) * math.cos(b_lat * p) * math.sin((b_lon - a_lon) * p / 2) ** 2)
+    return 12742 * math.asin(math.sqrt(min(1, h)))
+
+
+_geo_cache: dict[str, dict | None] = {}
+
+
+async def geocode(q: str) -> dict | None:
+    q = q.strip()[:200]
+    if not q:
+        return None
+    if q in _geo_cache:
+        return _geo_cache[q]
+    try:
+        async with httpx.AsyncClient(timeout=10, headers={"User-Agent": GEO_UA}) as c:
+            r = await c.get("https://nominatim.openstreetmap.org/search",
+                            params={"q": q, "format": "jsonv2", "limit": 1, "addressdetails": 1, "accept-language": "pt-BR"})
+        hit = r.json()[0] if r.status_code == 200 and r.json() else None
+    except Exception:
+        return None
+    out = None
+    if hit:
+        a = hit.get("address", {})
+        out = {"lat": float(hit["lat"]), "lon": float(hit["lon"]),
+               "city": a.get("city") or a.get("town") or a.get("village") or a.get("municipality") or "",
+               "region": a.get("state") or "", "label": hit.get("display_name", "")[:200]}
+    if len(_geo_cache) > 5000:
+        _geo_cache.clear()
+    _geo_cache[q] = out
+    return out
+
+
+@router.get("/geo")
+async def geo(q: str, c=Depends(core.need("builder"))):
+    g = await geocode(q)
+    if not g:
+        raise HTTPException(404, "Lugar não encontrado")
+    return {"lat": round(g["lat"], 3), "lon": round(g["lon"], 3), "city": g["city"], "region": g["region"], "label": g["label"]}
+
+
+# ---------- cadastro de maker / impressor ----------
+class MakerIn(BaseModel):
+    is_maker: bool = False
+    is_printer: bool = False
+    accepting: bool = True
+    address: str = Field("", max_length=300)
+    city: str = Field("", max_length=80)
+    region: str = Field("", max_length=80)
+    lat: float | None = Field(None, ge=-90, le=90)
+    lon: float | None = Field(None, ge=-180, le=180)
+    delivery: list[str] = Field(default_factory=list, max_length=3)
+    about: str = Field("", max_length=500)
+    price_note: str = Field("", max_length=200)
+
+
+class PrinterIn(BaseModel):
+    model: str = Field(min_length=2, max_length=80)
+    tech: str = "FDM"
+    materials: list[str] = Field(default_factory=list, max_length=12)
+    vol_x: int = Field(0, ge=0, le=2000)
+    vol_y: int = Field(0, ge=0, le=2000)
+    vol_z: int = Field(0, ge=0, le=2000)
+    nozzle: float = Field(.4, ge=0, le=5)
+    multicolor: bool = False
+    active: bool = True
+
+
+def printer_out(r) -> dict:
+    return {"id": r["id"], "model": r["model"], "tech": r["tech"], "materials": json.loads(r["materials"]),
+            "volume": [r["vol_x"], r["vol_y"], r["vol_z"]], "nozzle": r["nozzle"], "multicolor": r["multicolor"], "active": r["active"]}
+
+
+async def my_printers(uid: int) -> list[dict]:
+    return [printer_out(r) for r in await pool().fetch("SELECT * FROM printers WHERE user_id=$1 ORDER BY id", uid)]
+
+
+@router.get("/maker/me")
+async def maker_me(c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    r = await pool().fetchrow("SELECT * FROM makers WHERE user_id=$1", uid)
+    base = {"is_maker": False, "is_printer": False, "accepting": True, "address": "", "city": "", "region": "",
+            "lat": None, "lon": None, "pub_lat": None, "pub_lon": None, "delivery": [], "about": "", "price_note": ""}
+    if r:
+        base = {k: r[k] for k in base if k != "delivery"} | {"delivery": json.loads(r["delivery"])}
+    return base | {"printers": await my_printers(uid)}
+
+
+@router.put("/maker/me")
+async def maker_put(b: MakerIn, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    address, city, region = core.txt(b.address, 300), core.txt(b.city, 80), core.txt(b.region, 80)
+    lat, lon = b.lat, b.lon
+    if b.is_printer:
+        if (lat is None or lon is None) and (address or city):
+            g = await geocode(", ".join(x for x in (address, city, region) if x))
+            if g:
+                lat, lon = g["lat"], g["lon"]
+                city, region = city or g["city"], region or g["region"]
+        if lat is None or lon is None:
+            raise HTTPException(400, "Marque a localização da impressora no mapa (ou informe um endereço que o mapa encontre)")
+        if not city:
+            raise HTTPException(400, "Informe a cidade da impressora")
+    pub = public_coords(uid, lat, lon) if lat is not None and lon is not None else (None, None)
+    delivery = [d for d in dict.fromkeys(b.delivery) if d in DELIVERY] or ["retirada"]
+    try:
+        await pool().execute(
+            "INSERT INTO makers(user_id,is_maker,is_printer,accepting,address,city,region,lat,lon,pub_lat,pub_lon,delivery,about,price_note) "
+            "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14) ON CONFLICT(user_id) DO UPDATE SET "
+            "is_maker=$2,is_printer=$3,accepting=$4,address=$5,city=$6,region=$7,lat=$8,lon=$9,pub_lat=$10,pub_lon=$11,"
+            "delivery=$12::jsonb,about=$13,price_note=$14,updated_at=now()",
+            uid, b.is_maker, b.is_printer, b.accepting, address, city, region, lat, lon, pub[0], pub[1],
+            json.dumps(delivery), core.txt(b.about, 500), core.txt(b.price_note, 200))
+    except asyncpg.ForeignKeyViolationError:
+        raise HTTPException(401, "Conta não existe mais")
+    return await maker_me(c)
+
+
+def _printer_vals(b: PrinterIn):
+    if b.tech not in TECHS:
+        raise HTTPException(400, "Tecnologia inválida")
+    mats = list(dict.fromkeys(m for m in (core.txt(x, 30) for x in b.materials) if m))
+    return core.txt(b.model, 80), b.tech, json.dumps(mats, ensure_ascii=False), b.vol_x, b.vol_y, b.vol_z, b.nozzle, b.multicolor, b.active
+
+
+@router.post("/maker/printers", status_code=201)
+async def printer_add(b: PrinterIn, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    if await pool().fetchval("SELECT count(*) FROM printers WHERE user_id=$1", uid) >= MAX_PRINTERS:
+        raise HTTPException(429, f"Limite de {MAX_PRINTERS} impressoras")
+    pid = await pool().fetchval(
+        "INSERT INTO printers(user_id,model,tech,materials,vol_x,vol_y,vol_z,nozzle,multicolor,active) "
+        "VALUES($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10) RETURNING id", uid, *_printer_vals(b))
+    return {"id": pid}
+
+
+@router.put("/maker/printers/{pid}", status_code=204)
+async def printer_put(pid: int, b: PrinterIn, c=Depends(core.need("builder"))):
+    r = await pool().execute(
+        "UPDATE printers SET model=$3,tech=$4,materials=$5::jsonb,vol_x=$6,vol_y=$7,vol_z=$8,nozzle=$9,multicolor=$10,active=$11 "
+        "WHERE id=$1 AND user_id=$2", pid, uid_of(c), *_printer_vals(b))
+    if r.endswith(" 0"):
+        raise HTTPException(404, "Impressora não encontrada")
+
+
+@router.delete("/maker/printers/{pid}", status_code=204)
+async def printer_del(pid: int, c=Depends(core.need("builder"))):
+    await pool().execute("DELETE FROM printers WHERE id=$1 AND user_id=$2", pid, uid_of(c))
+
+
+@router.get("/printers/near")
+async def printers_near(lat: float | None = None, lon: float | None = None, limit: int = 60, c=Depends(core.need("builder"))):
+    me = uid_of(c)
+    rows = await pool().fetch(
+        "SELECT m.user_id,m.city,m.region,m.pub_lat,m.pub_lon,m.delivery,m.about,m.price_note,"
+        f"{NAME_SQL.format('m.user_id')} AS name,"
+        "(SELECT count(*) FROM print_orders o WHERE o.printer_uid=m.user_id AND o.status='delivered')::int AS done "
+        "FROM makers m WHERE m.is_printer AND m.accepting AND m.pub_lat IS NOT NULL "
+        "AND EXISTS(SELECT 1 FROM printers p WHERE p.user_id=m.user_id AND p.active) LIMIT 2000")
+    prn: dict[int, list] = {}
+    for p in await pool().fetch("SELECT * FROM printers WHERE active AND user_id = ANY($1::int[]) ORDER BY id", [r["user_id"] for r in rows]):
+        prn.setdefault(p["user_id"], []).append(printer_out(p))
+    out = []
+    for r in rows:
+        d = km(lat, lon, r["pub_lat"], r["pub_lon"]) if lat is not None and lon is not None else None
+        out.append({"user_id": r["user_id"], "name": r["name"], "mine": r["user_id"] == me, "city": r["city"], "region": r["region"],
+                    "lat": r["pub_lat"], "lon": r["pub_lon"], "km": None if d is None else max(1, round(d)),
+                    "delivery": json.loads(r["delivery"]), "about": r["about"], "price_note": r["price_note"],
+                    "done": r["done"], "printers": prn.get(r["user_id"], [])})
+    out.sort(key=lambda x: (x["km"] is None, x["km"] or 0, x["name"]))
+    return out[:max(1, min(limit, 200))]
+
+
+# ---------- base de peças customizadas ----------
+class PartIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    descr: str = Field("", max_length=600)
+    kind: str
+    params: dict = Field(default_factory=dict)
+    img: str | None = Field(None, max_length=900_000)
+    stl_b64: str | None = Field(None, max_length=11_500_000)
+    preview: str | None = Field(None, max_length=200_000)
+    size_mm: list[float] | None = Field(None, max_length=3)
+    grams: float | None = Field(None, ge=0, le=100_000)
+    visibility: str = "private"
+
+
+class PartPatch(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=60)
+    descr: str | None = Field(None, max_length=600)
+    visibility: str | None = None
+
+
+def _stl_ok(b: bytes) -> bool:
+    if len(b) >= 84:
+        n = int.from_bytes(b[80:84], "little")
+        if len(b) == 84 + 50 * n and n > 0:
+            return True
+    head = b[:512].lstrip().lower()
+    return head.startswith(b"solid") and b"facet" in b[:4096].lower()
+
+
+async def _is_maker(uid: int) -> bool:
+    return bool(await pool().fetchval("SELECT is_maker FROM makers WHERE user_id=$1", uid))
+
+
+@router.post("/parts", status_code=201)
+async def part_add(b: PartIn, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    if b.kind not in PART_KINDS:
+        raise HTTPException(400, "Tipo de peça inválido")
+    if b.visibility not in ("private", "public"):
+        raise HTTPException(400, "Visibilidade inválida")
+    if b.visibility == "public" and not await _is_maker(uid):
+        raise HTTPException(403, "Para publicar na base de peças, ative o perfil de maker (Rede 3D → Meu cadastro)")
+    params = json.dumps(b.params, ensure_ascii=False)
+    if len(params) > 20_000:
+        raise HTTPException(413, "Parâmetros grandes demais")
+    for v, n in ((b.img, "Imagem"), (b.preview, "Prévia")):
+        if v is not None and not DATAURL.match(v):
+            raise HTTPException(400, f"{n} inválida (use PNG ou JPEG)")
+    if (b.kind in IMG_KINDS) != (b.img is not None):
+        raise HTTPException(400, "Peças de foto precisam da imagem processada (e só elas)")
+    stl = None
+    if b.kind == "stl":
+        try:
+            stl = base64.b64decode(b.stl_b64 or "", validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(400, "Arquivo STL inválido")
+        if len(stl) > 8_000_000:
+            raise HTTPException(413, "STL grande demais (máx. 8 MB)")
+        if not _stl_ok(stl):
+            raise HTTPException(400, "Arquivo não parece ser um STL")
+    elif b.stl_b64:
+        raise HTTPException(400, "Só peças do tipo STL levam arquivo")
+    if await pool().fetchval("SELECT count(*) FROM parts WHERE owner_id=$1", uid) >= MAX_PARTS:
+        raise HTTPException(429, f"Limite de {MAX_PARTS} peças")
+    size = [round(float(x), 2) for x in b.size_mm][:3] if b.size_mm else None
+    try:
+        pid = await pool().fetchval(
+            "INSERT INTO parts(owner_id,name,descr,kind,params,img,stl,preview,size_mm,grams,visibility) "
+            "VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9::jsonb,$10,$11) RETURNING id",
+            uid, core.txt(b.name, 60) or "Peça", core.txt(b.descr, 600), b.kind, params, b.img, stl, b.preview,
+            json.dumps(size) if size else None, b.grams, b.visibility)
+    except asyncpg.ForeignKeyViolationError:
+        raise HTTPException(401, "Conta não existe mais")
+    return {"id": pid}
+
+
+PART_COLS = (f"p.id,p.name,p.descr,p.kind,p.visibility,p.size_mm,p.grams,p.preview,p.created_at,p.owner_id,(p.sys_key IS NOT NULL) AS official,"
+             f"CASE WHEN p.owner_id IS NULL THEN 'Acervo blinknbrick' ELSE {NAME_SQL.format('p.owner_id')} END AS author,(p.stl IS NOT NULL) AS has_stl")
+# quem pode ver: dono, qualquer um se pública, ou o impressor de um pedido com esta peça
+CAN_SEE = ("(p.owner_id=$1 OR p.visibility='public' OR EXISTS(SELECT 1 FROM print_orders o "
+           "WHERE o.part_id=p.id AND (o.printer_uid=$1 OR o.requester_id=$1)))")
+
+
+def part_row(r, uid: int, full=False) -> dict:
+    d = {k: r[k] for k in ("id", "name", "descr", "kind", "visibility", "grams", "preview", "created_at", "author", "has_stl", "official")}
+    d |= {"mine": r["owner_id"] == uid, "size_mm": json.loads(r["size_mm"]) if r["size_mm"] else None}
+    if full:
+        d |= {"params": json.loads(r["params"]), "img": r["img"]}
+    return d
+
+
+@router.get("/parts")
+async def parts_list(scope: str = "public", q: str = "", kind: str = "", c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    where = {"public": "p.visibility='public'", "mine": "p.owner_id=$1"}.get(scope)
+    if where is None or (kind and kind not in PART_KINDS):
+        raise HTTPException(400, "Filtro inválido")
+    args = [uid, f"%{q.strip()[:60]}%", kind]
+    rows = await pool().fetch(
+        f"SELECT {PART_COLS} FROM parts p WHERE {where} AND (p.name ILIKE $2 OR p.descr ILIKE $2) "
+        "AND ($3='' OR p.kind=$3) ORDER BY (p.sys_key IS NULL), p.created_at DESC LIMIT 80", *args)
+    return [part_row(r, uid) for r in rows]
+
+
+async def _part(pid: int, uid: int, cols: str):
+    r = await pool().fetchrow(f"SELECT {cols} FROM parts p WHERE p.id=$2 AND {CAN_SEE}", uid, pid)
+    if not r:
+        raise HTTPException(404, "Peça não encontrada")
+    return r
+
+
+@router.get("/parts/{pid}")
+async def part_get(pid: int, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    return part_row(await _part(pid, uid, PART_COLS + ",p.params,p.img"), uid, True)
+
+
+@router.get("/parts/{pid}/stl")
+async def part_stl(pid: int, c=Depends(core.need("builder"))):
+    r = await _part(pid, uid_of(c), "p.stl,p.name")
+    if r["stl"] is None:
+        raise HTTPException(404, "Esta peça é gerada no navegador a partir dos parâmetros")
+    fn = re.sub(r"[^A-Za-z0-9_-]+", "-", r["name"]).strip("-") or "peca"
+    return Response(bytes(r["stl"]), media_type="model/stl", headers={"Content-Disposition": f'attachment; filename="{fn}.stl"'})
+
+
+@router.patch("/parts/{pid}", status_code=204)
+async def part_patch(pid: int, b: PartPatch, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    if b.visibility not in (None, "private", "public"):
+        raise HTTPException(400, "Visibilidade inválida")
+    if b.visibility == "public" and not await _is_maker(uid):
+        raise HTTPException(403, "Para publicar na base de peças, ative o perfil de maker")
+    r = await pool().execute(
+        "UPDATE parts SET name=COALESCE($3,name),descr=COALESCE($4,descr),visibility=COALESCE($5,visibility),updated_at=now() "
+        "WHERE id=$1 AND owner_id=$2", pid, uid, core.txt(b.name, 60) if b.name else None,
+        core.txt(b.descr, 600) if b.descr is not None else None, b.visibility)
+    if r.endswith(" 0"):
+        raise HTTPException(404, "Peça não encontrada")
+
+
+@router.delete("/parts/{pid}", status_code=204)
+async def part_del(pid: int, c=Depends(core.need("builder"))):
+    if await pool().fetchval("SELECT 1 FROM print_orders WHERE part_id=$1 AND status = ANY($2::text[])", pid, list(OPEN)):
+        raise HTTPException(409, "Esta peça está em pedidos em andamento")
+    await pool().execute("DELETE FROM parts WHERE id=$1 AND owner_id=$2", pid, uid_of(c))
+
+
+# peças de fábrica (acervo blinknbrick): geradas no navegador a partir dos parâmetros (frontend/assets/mesh.js)
+SYSTEM_PARTS = [
+    {"key": "slope_window_2x2", "name": "Telhado 2×2 com janela", "kind": "slope_window", "size": [15.8, 15.8, 9.6], "grams": 0.6,
+     "descr": "Telhado (rampa) 2×2 oco, com janela emoldurada na rampa e tubo de encaixe por baixo. "
+              "Imprima com a base na mesa; a folga do contorno é ajustável."},
+    {"key": "hinge_plate_1x2_2x2", "name": "Placa com dobradiça 1×2 + 2×2", "kind": "hinge_plate", "size": [31.6, 15.8, 5.6], "grams": 1.0,
+     "descr": "Dobradiça impressa já montada (print-in-place): placa 1×2 e placa 2×2 unidas por articulação com pino. "
+              "Imprima deitada, sem suporte; se travar, aumente a folga do pino."},
+]
+
+
+async def seed(conn):
+    for p in SYSTEM_PARTS:
+        await conn.execute(
+            "INSERT INTO parts(owner_id,sys_key,name,descr,kind,params,size_mm,grams,visibility) VALUES(NULL,$1,$2,$3,$4,'{}'::jsonb,$5::jsonb,$6,'public') "
+            "ON CONFLICT(sys_key) DO UPDATE SET name=$2,descr=$3,kind=$4,size_mm=$5::jsonb,grams=$6,updated_at=now()",
+            p["key"], p["name"], p["descr"], p["kind"], json.dumps(p["size"]), p["grams"])
+
+
+# ---------- créditos ----------
+async def balance(conn, uid: int) -> int:
+    return int(await conn.fetchval("SELECT COALESCE(sum(amount),0) FROM credit_tx WHERE user_id=$1", uid))
+
+
+async def add_tx(conn, uid: int, amount: int, kind: str, order_id=None, ref=None, note="") -> bool:
+    r = await conn.execute("INSERT INTO credit_tx(user_id,amount,kind,order_id,ref,note) VALUES($1,$2,$3,$4,$5,$6) "
+                           "ON CONFLICT(ref) DO NOTHING", uid, amount, kind, order_id, ref, note[:200])
+    return r.endswith(" 1")
+
+
+@router.get("/wallet")
+async def wallet(c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    tx = await pool().fetch("SELECT id,amount,kind,order_id,note,created_at FROM credit_tx WHERE user_id=$1 ORDER BY id DESC LIMIT 60", uid)
+    held = await pool().fetchval("SELECT COALESCE(sum(price),0) FROM print_orders WHERE requester_id=$1 AND status = ANY($2::text[])", uid, list(ACTIVE))
+    incoming = await pool().fetchval("SELECT COALESCE(sum(price),0) FROM print_orders WHERE printer_uid=$1 AND status = ANY($2::text[])", uid, list(ACTIVE))
+    return {"balance": await balance(pool(), uid), "held": int(held), "incoming": int(incoming), "tx": [dict(r) for r in tx],
+            "packs": list(PACKS.values()), "currency": CURRENCY, "stripe": bool(STRIPE_KEY)}
+
+
+class CheckoutIn(BaseModel):
+    pack: str
+
+
+async def stripe(method: str, path: str, data: dict | None = None) -> dict:
+    if not STRIPE_KEY:
+        raise HTTPException(503, "Compra de créditos não configurada (STRIPE_SECRET_KEY)")
+    async with httpx.AsyncClient(timeout=20) as cl:
+        r = await cl.request(method, "https://api.stripe.com/v1" + path, data=data, auth=(STRIPE_KEY, ""))
+    if r.status_code >= 400:
+        raise HTTPException(502, "Falha no Stripe: " + str(r.json().get("error", {}).get("message", r.status_code))[:200])
+    return r.json()
+
+
+@router.post("/wallet/checkout")
+async def checkout(b: CheckoutIn, request: Request, c=Depends(core.need("builder"))):
+    p = PACKS.get(b.pack)
+    if not p:
+        raise HTTPException(400, "Pacote inválido")
+    base = PUBLIC_URL or str(request.base_url).rstrip("/")
+    uid = uid_of(c)
+    s = await stripe("POST", "/checkout/sessions", {
+        "mode": "payment", "client_reference_id": str(uid),
+        "success_url": base + "/#wallet=ok&sid={CHECKOUT_SESSION_ID}", "cancel_url": base + "/#wallet=cancel",
+        "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": CURRENCY,
+        "line_items[0][price_data][unit_amount]": str(p["cents"]),
+        "line_items[0][price_data][product_data][name]": f"{p['credits']} créditos blinknbrick",
+        "metadata[user_id]": str(uid), "metadata[credits]": str(p["credits"])})
+    return {"url": s["url"], "id": s["id"]}
+
+
+async def credit_session(s: dict) -> int | None:
+    """Credita uma sessão de checkout paga (idempotente: ref única por sessão)."""
+    md = s.get("metadata") or {}
+    if s.get("payment_status") != "paid" or not str(md.get("user_id", "")).isdigit() or not str(md.get("credits", "")).isdigit():
+        return None
+    uid, cr = int(md["user_id"]), int(md["credits"])
+    if not await pool().fetchval("SELECT 1 FROM users WHERE id=$1", uid):
+        return None
+    await add_tx(pool(), uid, cr, "purchase", ref="stripe:" + s["id"], note=f"Compra de {cr} créditos")
+    return uid
+
+
+class ConfirmIn(BaseModel):
+    session_id: str = Field(max_length=200, pattern=r"^cs_[A-Za-z0-9_]+$")
+
+
+@router.post("/wallet/confirm")
+async def confirm(b: ConfirmIn, c=Depends(core.need("builder"))):
+    """Volta do checkout: confere a sessão direto no Stripe (não depende do webhook ter chegado)."""
+    s = await stripe("GET", "/checkout/sessions/" + b.session_id)
+    if str((s.get("metadata") or {}).get("user_id")) != str(uid_of(c)):
+        raise HTTPException(403, "Esta compra é de outra conta")
+    ok = await credit_session(s)
+    return {"paid": bool(ok), "balance": await balance(pool(), uid_of(c))}
+
+
+def stripe_sig_ok(payload: bytes, header: str, secret: str, now: float | None = None, tolerance=300) -> bool:
+    parts = dict(p.split("=", 1) for p in header.split(",") if "=" in p)
+    sigs = [p.split("=", 1)[1] for p in header.split(",") if p.startswith("v1=")]
+    try:
+        t = int(parts.get("t", ""))
+    except ValueError:
+        return False
+    if abs((now or time.time()) - t) > tolerance:
+        return False
+    want = hmac.new(secret.encode(), f"{t}.".encode() + payload, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(want, s) for s in sigs)
+
+
+@router.post("/stripe/webhook")
+async def stripe_webhook(request: Request):
+    if not STRIPE_WHSEC:
+        raise HTTPException(503, "Webhook não configurado")
+    payload = await request.body()
+    if not stripe_sig_ok(payload, request.headers.get("stripe-signature", ""), STRIPE_WHSEC):
+        raise HTTPException(400, "Assinatura inválida")
+    ev = json.loads(payload)
+    if ev.get("type") in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+        await credit_session(ev["data"]["object"])
+    return {"ok": True}
+
+
+class GrantIn(BaseModel):
+    email: str = Field(max_length=200)
+    amount: int = Field(ge=-1_000_000, le=1_000_000)
+    note: str = Field("", max_length=200)
+
+
+@router.post("/admin/credits", status_code=201)
+async def admin_credits(b: GrantIn, c=Depends(core.need("admin"))):
+    uid = await pool().fetchval("SELECT id FROM users WHERE email=$1", b.email.lower().strip())
+    if not uid:
+        raise HTTPException(404, "Usuário não encontrado")
+    if b.amount == 0:
+        raise HTTPException(400, "Informe um valor")
+    await add_tx(pool(), uid, b.amount, "admin", note=core.txt(b.note, 200) or "Ajuste do administrador")
+    return {"balance": await balance(pool(), uid)}
+
+
+# ---------- pedidos de impressão ----------
+class OrderIn(BaseModel):
+    printer_uid: int
+    printer_id: int | None = None
+    part_id: int
+    qty: int = Field(1, ge=1, le=100)
+    material: str = Field("", max_length=30)
+    color: str = Field("", max_length=30)
+    notes: str = Field("", max_length=800)
+    delivery: str = "retirada"
+
+
+class QuoteIn(BaseModel):
+    price: int = Field(ge=1, le=1_000_000)
+    eta_days: int = Field(1, ge=0, le=120)
+    note: str = Field("", max_length=400)
+
+
+class StatusIn(BaseModel):
+    status: str
+
+
+class CodeIn(BaseModel):
+    code: str = Field(max_length=40)
+
+
+class MsgIn(BaseModel):
+    body: str = Field(min_length=1, max_length=1000)
+
+
+ORDER_SQL = ("SELECT o.*, " + NAME_SQL.format("o.requester_id") + " AS requester_name, " + NAME_SQL.format("o.printer_uid") +
+             " AS printer_name, (SELECT model FROM printers WHERE id=o.printer_id) AS printer_model, "
+             "(SELECT preview FROM parts WHERE id=o.part_id) AS preview, (SELECT city FROM makers WHERE user_id=o.printer_uid) AS printer_city "
+             "FROM print_orders o ")
+
+
+def order_out(r, uid: int) -> dict:
+    role = "printer" if r["printer_uid"] == uid else "requester"
+    d = {k: r[k] for k in ("id", "status", "part_id", "part_name", "qty", "material", "color", "notes", "delivery", "price",
+                           "eta_days", "quote_note", "created_at", "updated_at", "delivered_at", "requester_name",
+                           "printer_name", "printer_model", "printer_city", "preview", "printer_uid")}
+    d["role"] = role
+    # o código da entrega só aparece para quem vai receber a peça, enquanto ela não foi entregue
+    d["code"] = r["code"] if role == "requester" and r["status"] in ACTIVE else None
+    return d
+
+
+@router.post("/orders", status_code=201)
+async def order_add(b: OrderIn, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    if b.printer_uid == uid:
+        raise HTTPException(400, "Você não pode pedir impressão para você mesmo")
+    if b.delivery not in DELIVERY:
+        raise HTTPException(400, "Forma de entrega inválida")
+    m = await pool().fetchrow("SELECT is_printer,accepting FROM makers WHERE user_id=$1", b.printer_uid)
+    if not m or not m["is_printer"] or not m["accepting"]:
+        raise HTTPException(404, "Este impressor não está recebendo pedidos")
+    if b.printer_id is not None and not await pool().fetchval(
+            "SELECT 1 FROM printers WHERE id=$1 AND user_id=$2 AND active", b.printer_id, b.printer_uid):
+        raise HTTPException(404, "Impressora não encontrada")
+    part = await pool().fetchrow(f"SELECT p.id,p.name FROM parts p WHERE p.id=$2 AND (p.owner_id=$1 OR p.visibility='public')", uid, b.part_id)
+    if not part:
+        raise HTTPException(404, "Peça não encontrada")
+    if await pool().fetchval("SELECT count(*) FROM print_orders WHERE requester_id=$1 AND status IN ('requested','quoted')", uid) >= MAX_OPEN_REQ:
+        raise HTTPException(429, "Muitos pedidos aguardando resposta")
+    oid = await pool().fetchval(
+        "INSERT INTO print_orders(requester_id,printer_uid,printer_id,part_id,part_name,qty,material,color,notes,delivery) "
+        "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id", uid, b.printer_uid, b.printer_id, part["id"], part["name"], b.qty,
+        core.txt(b.material, 30), core.txt(b.color, 30), core.txt(b.notes, 800), b.delivery)
+    return {"id": oid}
+
+
+@router.get("/orders")
+async def orders(role: str = "requester", c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    col = {"requester": "requester_id", "printer": "printer_uid"}.get(role)
+    if not col:
+        raise HTTPException(400, "Filtro inválido")
+    return [order_out(r, uid) for r in await pool().fetch(ORDER_SQL + f"WHERE o.{col}=$1 ORDER BY o.id DESC LIMIT 200", uid)]
+
+
+async def _order(conn, oid: int, uid: int, lock=False):
+    r = await conn.fetchrow("SELECT * FROM print_orders WHERE id=$1 AND (requester_id=$2 OR printer_uid=$2)" + (" FOR UPDATE" if lock else ""), oid, uid)
+    if not r:
+        raise HTTPException(404, "Pedido não encontrado")
+    return r
+
+
+@router.get("/orders/{oid}")
+async def order_get(oid: int, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    r = await pool().fetchrow(ORDER_SQL + "WHERE o.id=$1 AND (o.requester_id=$2 OR o.printer_uid=$2)", oid, uid)
+    if not r:
+        raise HTTPException(404, "Pedido não encontrado")
+    return order_out(r, uid)
+
+
+def _need_status(r, *ok):
+    if r["status"] not in ok:
+        raise HTTPException(409, "Não é possível nesta etapa do pedido")
+
+
+@router.post("/orders/{oid}/quote", status_code=204)
+async def order_quote(oid: int, b: QuoteIn, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    async with pool().acquire() as conn, conn.transaction():
+        r = await _order(conn, oid, uid, True)
+        if r["printer_uid"] != uid:
+            raise HTTPException(403, "Só o impressor faz o orçamento")
+        _need_status(r, "requested", "quoted")
+        await conn.execute("UPDATE print_orders SET status='quoted',price=$2,eta_days=$3,quote_note=$4,updated_at=now() WHERE id=$1",
+                           oid, b.price, b.eta_days, core.txt(b.note, 400))
+
+
+@router.post("/orders/{oid}/decline", status_code=204)
+async def order_decline(oid: int, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    async with pool().acquire() as conn, conn.transaction():
+        r = await _order(conn, oid, uid, True)
+        if r["printer_uid"] != uid:
+            raise HTTPException(403, "Só o impressor pode recusar")
+        _need_status(r, "requested", "quoted")
+        await conn.execute("UPDATE print_orders SET status='declined',updated_at=now() WHERE id=$1", oid)
+
+
+@router.post("/orders/{oid}/accept")
+async def order_accept(oid: int, c=Depends(core.need("builder"))):
+    """Solicitante aceita o orçamento: o valor sai do saldo e fica reservado até a entrega."""
+    uid = uid_of(c)
+    async with pool().acquire() as conn, conn.transaction():
+        await conn.execute("SELECT 1 FROM users WHERE id=$1 FOR UPDATE", uid)  # serializa operações de saldo deste usuário
+        r = await _order(conn, oid, uid, True)
+        if r["requester_id"] != uid:
+            raise HTTPException(403, "Só quem pediu pode aceitar o orçamento")
+        _need_status(r, "quoted")
+        if await balance(conn, uid) < r["price"]:
+            raise HTTPException(402, "Saldo insuficiente: compre créditos na Carteira")
+        code = "".join(secrets.choice(CODE_ABC) for _ in range(8))
+        await add_tx(conn, uid, -r["price"], "hold", oid, note=f"Reserva do pedido #{oid}")
+        await conn.execute("UPDATE print_orders SET status='accepted',code=$2,updated_at=now() WHERE id=$1", oid, code)
+    return {"code": code}
+
+
+@router.post("/orders/{oid}/cancel", status_code=204)
+async def order_cancel(oid: int, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    async with pool().acquire() as conn, conn.transaction():
+        r = await _order(conn, oid, uid, True)
+        if r["requester_id"] == uid:
+            _need_status(r, "requested", "quoted", "accepted")  # depois de começar a imprimir, só o impressor cancela
+        else:
+            _need_status(r, "accepted", "printing", "ready")
+        if r["status"] in ACTIVE and r["requester_id"]:
+            await add_tx(conn, r["requester_id"], r["price"], "refund", oid, note=f"Devolução do pedido #{oid}")
+        await conn.execute("UPDATE print_orders SET status='cancelled',code=NULL,updated_at=now() WHERE id=$1", oid)
+
+
+@router.post("/orders/{oid}/status", status_code=204)
+async def order_status(oid: int, b: StatusIn, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    prev = {"printing": ("accepted",), "ready": ("accepted", "printing")}.get(b.status)
+    if not prev:
+        raise HTTPException(400, "Status inválido")
+    async with pool().acquire() as conn, conn.transaction():
+        r = await _order(conn, oid, uid, True)
+        if r["printer_uid"] != uid:
+            raise HTTPException(403, "Só o impressor atualiza a produção")
+        _need_status(r, *prev)
+        await conn.execute("UPDATE print_orders SET status=$2,updated_at=now() WHERE id=$1", oid, b.status)
+
+
+@router.post("/orders/{oid}/deliver")
+async def order_deliver(oid: int, b: CodeIn, c=Depends(core.need("builder"))):
+    """O impressor lê o QR (ou digita o código) de quem recebeu: o pedido é entregue e os créditos são liberados."""
+    uid = uid_of(c)
+    code = re.sub(r"[^A-Z0-9]", "", b.code.upper())
+    async with pool().acquire() as conn, conn.transaction():
+        r = await _order(conn, oid, uid, True)
+        if r["printer_uid"] != uid:
+            raise HTTPException(403, "Só o impressor deste pedido confirma a entrega")
+        if r["status"] == "delivered":
+            return {"ok": True, "credited": 0, "already": True}
+        _need_status(r, *ACTIVE)
+        if r["code_tries"] >= 10:
+            raise HTTPException(429, "Muitas tentativas erradas: o código deste pedido foi bloqueado. Fale com o suporte.")
+        if not r["code"] or not hmac.compare_digest(code, r["code"]):
+            await conn.execute("UPDATE print_orders SET code_tries=code_tries+1 WHERE id=$1", oid)
+            ok = False
+        else:
+            await conn.execute("UPDATE print_orders SET status='delivered',delivered_at=now(),updated_at=now() WHERE id=$1", oid)
+            await add_tx(conn, uid, r["price"], "earn", oid, note=f"Impressão entregue (pedido #{oid})")
+            ok = True
+    if not ok:  # fora da transação, para a tentativa errada ficar gravada
+        raise HTTPException(400, "Código não confere com este pedido")
+    return {"ok": True, "credited": r["price"]}
+
+
+@router.get("/orders/{oid}/messages")
+async def order_msgs(oid: int, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    await _order(pool(), oid, uid)
+    rows = await pool().fetch(f"SELECT m.id,m.body,m.created_at,(m.user_id=$2) AS mine,{NAME_SQL.format('m.user_id')} AS author "
+                              "FROM order_msgs m WHERE m.order_id=$1 ORDER BY m.id LIMIT 500", oid, uid)
+    return [dict(r) for r in rows]
+
+
+@router.post("/orders/{oid}/messages", status_code=201)
+async def order_msg_add(oid: int, b: MsgIn, c=Depends(core.need("builder"))):
+    uid = uid_of(c)
+    await _order(pool(), oid, uid)
+    if await pool().fetchval("SELECT count(*) FROM order_msgs WHERE order_id=$1", oid) >= 500:
+        raise HTTPException(429, "Limite de mensagens deste pedido")
+    body = core.txt(b.body, 1000)
+    if not body:
+        raise HTTPException(400, "Mensagem vazia")
+    await pool().execute("INSERT INTO order_msgs(order_id,user_id,body) VALUES($1,$2,$3)", oid, uid, body)
+    return {"ok": True}
+
+
+# ---------- LGPD ----------
+async def active_orders(uid: int) -> int:
+    return int(await pool().fetchval(
+        "SELECT count(*) FROM print_orders WHERE (requester_id=$1 OR printer_uid=$1) AND status = ANY($2::text[])", uid, list(ACTIVE)))
+
+
+async def export(uid: int) -> dict:
+    m = await pool().fetchrow("SELECT * FROM makers WHERE user_id=$1", uid)
+    parts = await pool().fetch("SELECT id,name,descr,kind,params,visibility,size_mm,grams,created_at,(stl IS NOT NULL) AS has_stl FROM parts WHERE owner_id=$1", uid)
+    ords = await pool().fetch("SELECT * FROM print_orders WHERE requester_id=$1 OR printer_uid=$1 ORDER BY id", uid)
+    msgs = await pool().fetch("SELECT order_id,body,created_at FROM order_msgs WHERE user_id=$1 ORDER BY id", uid)
+    tx = await pool().fetch("SELECT amount,kind,order_id,note,created_at FROM credit_tx WHERE user_id=$1 ORDER BY id", uid)
+    return {"maker": ({**dict(m), "delivery": json.loads(m["delivery"])} if m else None), "printers": await my_printers(uid),
+            "parts": [{**dict(p), "params": json.loads(p["params"]), "size_mm": json.loads(p["size_mm"]) if p["size_mm"] else None} for p in parts],
+            "print_orders": [{k: v for k, v in dict(o).items() if k not in ("code", "code_tries")} for o in ords],
+            "order_messages": [dict(x) for x in msgs], "credit_transactions": [dict(x) for x in tx]}

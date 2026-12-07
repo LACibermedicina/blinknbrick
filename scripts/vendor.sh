@@ -10,6 +10,7 @@ cd "$(dirname "$0")/.."
 
 THREE_VERSION="r128"
 AGORA_SDK_VERSION="${AGORA_SDK_VERSION:-4.23.0}"
+LEAFLET_VERSION="1.9.4"
 LOCK="vendor.lock"
 touch "$LOCK"
 
@@ -37,3 +38,7 @@ fetch "https://cdnjs.cloudflare.com/ajax/libs/three.js/${THREE_VERSION}/three.mi
       "frontend/vendor/three/three.min.js" 1
 fetch "https://cdn.jsdelivr.net/npm/agora-rtc-sdk-ng@${AGORA_SDK_VERSION}/AgoraRTC_N-production.js" \
       "frontend/vendor/agora/AgoraRTC_N-production.js" 0
+fetch "https://cdnjs.cloudflare.com/ajax/libs/leaflet/${LEAFLET_VERSION}/leaflet.min.js" \
+      "frontend/vendor/leaflet/leaflet.js" 0
+fetch "https://cdnjs.cloudflare.com/ajax/libs/leaflet/${LEAFLET_VERSION}/leaflet.min.css" \
+      "frontend/vendor/leaflet/leaflet.css" 0
