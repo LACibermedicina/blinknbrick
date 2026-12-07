@@ -378,7 +378,7 @@ def part_row(r, uid: int, full=False) -> dict:
 @router.get("/parts")
 async def parts_list(scope: str = "public", q: str = "", kind: str = "", c=Depends(core.need("builder"))):
     uid = uid_of(c)
-    where = {"public": "p.visibility='public'", "mine": "p.owner_id=$1"}.get(scope)
+    where = {"public": "p.visibility='public' AND $1::int IS NOT NULL", "mine": "p.owner_id=$1"}.get(scope)
     if where is None or (kind and kind not in PART_KINDS):
         raise HTTPException(400, "Filtro inválido")
     args = [uid, f"%{q.strip()[:60]}%", kind]
