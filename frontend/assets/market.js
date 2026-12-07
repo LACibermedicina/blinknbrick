@@ -171,6 +171,34 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
  el.__detail=id=>{setTab('base');detail(id)};
  setTab('base')}
 
+/* ---------- pagamento: mesma integração do APPET (Stripe Checkout em formulário embutido, ou Mercado Pago) ---------- */
+const PAY={
+ appear:{theme:'stripe',labels:'auto',inputs:'spaced',variables:{borderRadius:'4px',colorBackground:'#ffffff',colorDanger:'#df1b41',colorPrimary:'#0570de',colorSuccess:'#00c853',colorText:'#30313d',fontFamily:'default',fontSizeBase:'16px',spacingUnit:'4px'}},
+ js:null,
+ load(){if(window.Stripe)return Promise.resolve(window.Stripe);
+  return PAY.js||(PAY.js=new Promise((ok,no)=>{const sc=document.createElement('script');sc.src='https://js.stripe.com/dahlia/stripe.js';sc.onload=()=>window.Stripe?ok(window.Stripe):no(new Error('Stripe indisponível'));
+   sc.onerror=()=>{PAY.js=null;sc.remove();no(new Error('Não foi possível carregar o pagamento.'))};document.head.append(sc)}))},
+ // sessões abertas ficam guardadas: Pix e 3D Secure podem confirmar depois, mesmo com a janela fechada
+ pend:()=>LS.get('paypend',[]).filter(x=>Date.now()-x.t<864e5),
+ add(sid){LS.set('paypend',[...PAY.pend().filter(x=>x.sid!==sid),{sid,t:Date.now()}])},
+ drop(sid){LS.set('paypend',PAY.pend().filter(x=>x.sid!==sid))},
+ async check(sid){const r=await api('/api/wallet/confirm',{method:'POST',body:JSON.stringify({session_id:sid})});if(r.paid||r.status==='expired')PAY.drop(sid);return r},
+ async wait(sid,tries=20){for(let i=0;i<tries;i++){try{if((await PAY.check(sid)).paid)return true}catch{}await new Promise(r=>setTimeout(r,i<5?1500:3000))}return false},
+ async checkAll(){let n=0;for(const p of PAY.pend()){try{if((await PAY.check(p.sid)).paid)n++}catch{}}return n},
+ async buy(pack,after){const r=await api('/api/wallet/checkout',{method:'POST',body:JSON.stringify({pack:pack.id})});
+  if(r.url){location.href=r.url;return}
+  const m=P3.modal(`<h2>💳 Comprar <span class="no-tr">${pack.credits}</span> créditos</h2><div class="payf"><p class="hint">Abrindo o pagamento seguro…</p></div>
+   <p class="hint">🔒 Pagamento processado pelo Stripe. O blinknbrick não vê nem guarda os dados do seu cartão.</p>`),box=$('.payf',m.el);PAY.add(r.id);
+  try{const S=await PAY.load(),stripe=S(r.publishable_key),co=stripe.initCheckoutFormSdk({clientSecret:Promise.resolve(r.client_secret),appearance:PAY.appear});
+   box.innerHTML='<div id="checkout-form"></div>';const form=co.createForm({layout:'expanded'});form.mount('#checkout-form');
+   const la=await co.loadActions();if(la.type!=='success')throw new Error('Não foi possível abrir o formulário de pagamento.');
+   form.on('confirm',async ev=>{try{const res=await la.actions.confirm({formConfirmEvent:ev});
+     if(res&&res.type==='error')return toast(res.error?.message||'Pagamento não concluído. Tente outro método.');
+     box.innerHTML='<p style="text-align:center"><b>Confirmando pagamento…</b><br><span class="hint">Falando com o Stripe</span></p>';
+     const ok=await PAY.wait(r.id);m.close();toast(ok?'Pagamento aprovado ✓ Créditos adicionados.':'Pagamento em processamento: os créditos entram assim que o Stripe confirmar (Pix pode levar alguns minutos).');after&&after()}
+    catch(x){toast(x.message||String(x))}})}
+  catch(x){box.innerHTML=`<p>⚠ ${esc(x.message)}</p>`}}};
+
 /* ======================= Rede 3D ======================= */
 const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
  const ok=()=>!!LS.get('token');
@@ -299,7 +327,7 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
  async function walletTab(np){np.innerHTML='<p class="hint">Carregando…</p>';
   try{const w=await api('/api/wallet'),money=c=>(c/100).toLocaleString('pt-BR',{style:'currency',currency:w.currency.toUpperCase()}),K={purchase:'🛒 Compra',hold:'🔒 Reserva',refund:'↩️ Devolução',earn:'🖨️ Impressão entregue',admin:'🛠️ Ajuste'};
    np.innerHTML=`<div class="wal"><div><span class="hint">Saldo disponível</span><b class="no-tr">${w.balance} cr</b></div><div><span class="hint">Reservado em pedidos</span><b class="no-tr">${w.held} cr</b></div><div><span class="hint">A receber (impressões)</span><b class="no-tr">${w.incoming} cr</b></div></div>
-    <h4>🛒 Comprar créditos</h4>${w.stripe?`<div class="bar">${w.packs.map(p=>`<button class="b k" data-buy="${p.id}"><span class="no-tr">${p.credits} cr · ${money(p.cents)}</span></button>`).join('')}</div><p class="hint">Pagamento seguro pelo Stripe (cartão e outros meios do Stripe). Os créditos entram assim que o pagamento é confirmado.</p>`:
+    <h4>🛒 Comprar créditos</h4>${w.provider?`<div class="bar">${w.packs.map(p=>`<button class="b k" data-buy="${p.id}"><span class="no-tr">${p.credits} cr · ${money(p.cents)}</span></button>`).join('')}</div><p class="hint">${w.provider==='stripe'?'Pagamento seguro pelo Stripe (cartão, Pix e Link, conforme o painel).':'Pagamento pelo Mercado Pago.'} Os créditos entram assim que o pagamento é confirmado.</p>`:
      '<p class="hint">A compra de créditos ainda não está ativa neste servidor.</p>'}<p class="hint nm"></p>
     ${P3.role()==='admin'?`<h4>🛠️ Admin: adicionar ou tirar créditos</h4><div class="bar"><input id="ge" type="email" placeholder="e-mail" class="no-tr"><input id="ga" type="number" placeholder="créditos (+/−)" style="width:120px"><input id="gn" placeholder="motivo" class="no-tr"><button class="b g" data-n="grant">Lançar</button></div>`:''}
     <h4>📜 Extrato</h4>${w.tx.length?`<table class="tx"><tbody>${w.tx.map(t=>`<tr><td class="no-tr">${P3.date(t.created_at)}</td><td>${K[t.kind]||t.kind}${t.order_id?' <span class="no-tr">#'+t.order_id+'</span>':''}</td><td class="no-tr ${t.amount<0?'neg':'pos'}">${t.amount>0?'+':''}${t.amount}</td></tr>`).join('')}</tbody></table>`:'<p class="hint">Sem movimentações.</p>'}`;applyLang(np)}
@@ -349,7 +377,7 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
  document.addEventListener('click',async e=>{if(!el||!el.contains(e.target))return;const np=$('#np',el),b=e.target.closest('[data-n],[data-o],[data-buy],[data-pe],[data-pd]');if(!b)return;const d=b.dataset;
   try{
    if(d.o)return orderDlg(+d.o);
-   if(d.buy){b.disabled=true;const r=await api('/api/wallet/checkout',{method:'POST',body:JSON.stringify({pack:d.buy})});location.href=r.url;return}
+   if(d.buy){b.disabled=true;try{const w=await api('/api/wallet');await PAY.buy(w.packs.find(p=>p.id===d.buy),()=>show('wallet'))}finally{b.disabled=false}return}
    if(d.pe)return printerDlg(np,d.pe==='new'?null:np.__M.printers.find(p=>p.id===+d.pe));
    if(d.pd){if(confirm('Remover esta impressora?')){await api('/api/maker/printers/'+d.pd,{method:'DELETE'});show('me')}return}
    switch(d.n){
@@ -369,15 +397,21 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
  function hash(h){let m=/^#qr=(\d{1,9})\.([A-Za-z0-9]{4,12})$/.exec(h);
   if(m){history.replaceState(null,'',location.pathname);if(!ok()){toast('Entre na sua conta (🔐) e abra o link do QR de novo.');return true}
    open('printer');api('/api/orders/'+m[1]).then(o=>o.role==='printer'?deliverDlg(+m[1],m[2]):toast('Este QR é para o impressor do pedido ler na entrega.')).catch(x=>toast(x.message));return true}
-  m=/^#wallet=(ok|cancel)(?:&sid=(cs_[A-Za-z0-9_]+))?$/.exec(h);
+  // volta do banco (3D Secure, Pix) para o formulário do Stripe: confere as sessões pendentes
+  m=/^#wallet=(ok|cancel)$/.exec(h);
   if(m){history.replaceState(null,'',location.pathname);open('wallet');
-   if(m[1]==='ok'&&m[2]&&ok())api('/api/wallet/confirm',{method:'POST',body:JSON.stringify({session_id:m[2]})}).then(r=>{toast(r.paid?'Pagamento confirmado! Créditos adicionados.':'Pagamento ainda não confirmado; os créditos entram assim que o Stripe avisar.');show('wallet')}).catch(x=>toast(x.message));
+   if(m[1]==='ok'&&ok())PAY.checkAll().then(n=>{toast(n?'Pagamento confirmado ✓ Créditos adicionados.':'Pagamento em processamento: os créditos entram assim que for confirmado.');show('wallet')});
    else if(m[1]==='cancel')toast('Compra cancelada.');return true}
   return false}
+ // volta do Mercado Pago: ?mp=success&payment_id=…
+ (()=>{const q=new URLSearchParams(location.search),pid=q.get('payment_id');if(!q.get('mp'))return;history.replaceState(null,'',location.pathname+location.hash);
+  if(q.get('mp')==='failure')return setTimeout(()=>toast('Pagamento não concluído.'),500);
+  if(pid&&/^\d+$/.test(pid)&&ok())api('/api/wallet/confirm-mp',{method:'POST',body:JSON.stringify({payment_id:pid})}).then(r=>toast(r.paid?'Pagamento confirmado ✓ Créditos adicionados.':'Pagamento em processamento: os créditos entram assim que o Mercado Pago confirmar.')).catch(x=>toast(x.message))})();
 
  /* ---------- avisos: pedidos novos (impressor) e orçamentos recebidos (solicitante) ---------- */
  let seen=null;async function poll(){if(!ok())return;try{const [a,b]=await Promise.all([api('/api/orders?role=printer'),api('/api/orders?role=requester')]),
    n={req:a.filter(o=>o.status==='requested').length,quo:b.filter(o=>o.status==='quoted').length};
+   if(PAY.pend().length&&await PAY.checkAll())toast('Pagamento confirmado ✓ Créditos adicionados à sua carteira.');
    if(seen){if(n.req>seen.req)toast(`🖨️ Novo pedido de impressão! Veja em Rede 3D → Painel do impressor.`);if(n.quo>seen.quo)toast(`💬 Você recebeu um orçamento! Veja em Rede 3D → Meus pedidos.`)}seen=n}catch{}}
  setInterval(poll,60000);setTimeout(poll,4000);
  return{mod,open,show,order,hash}})();

@@ -18,8 +18,18 @@ import main as core  # importado no fim de main.py: pool, need, txt e JWT_SECRET
 
 router = APIRouter(prefix="/api")
 
+# Pagamentos: mesma configuração do APPET (appet.m3d.pro) — mesma conta Stripe, mesmas variáveis.
+PROVIDER = (os.getenv("PAYMENT_PROVIDER", "stripe").strip().lower() or "stripe")
 STRIPE_KEY = os.getenv("STRIPE_SECRET_KEY", "").strip()
-STRIPE_WHSEC = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
+STRIPE_PK = os.getenv("STRIPE_PUBLISHABLE_KEY", "").strip()
+STRIPE_WHSECS = [s for s in (os.getenv("STRIPE_WEBHOOK_SECRET", "").strip(), os.getenv("STRIPE_CONNECT_WEBHOOK_SECRET", "").strip()) if s]
+STRIPE_VERSION = "2026-03-25.dahlia"
+_TEST_KEY = bool(re.match(r"^(sk|rk)_test_", STRIPE_KEY))
+# configuração de métodos de pagamento (cartão, Pix, Link…) criada no painel: um ID por modo, escolhido pelo tipo da chave
+PMC = (os.getenv("STRIPE_PMC_TEST") or "pmc_1UjgqVEMRMOTr0U4d2NKu3ko") if _TEST_KEY else \
+      (os.getenv("STRIPE_PMC_LIVE") or os.getenv("STRIPE_PAYMENT_METHOD_CONFIGURATION") or "")
+MP_TOKEN = os.getenv("MERCADOPAGO_ACCESS_TOKEN", "").strip()
+APP_TAG = "blinknbrick"  # a conta Stripe é dividida com o APPET: só pagamentos marcados com este app são creditados aqui
 CURRENCY = os.getenv("STRIPE_CURRENCY", "brl").strip().lower() or "brl"
 PUBLIC_URL = (os.getenv("PUBLIC_URL") or os.getenv("ALLOWED_ORIGIN") or "").rstrip("/")
 GEO_UA = f"blinknbrick/0.3 ({os.getenv('ADMIN_EMAIL', 'admin')})"
@@ -469,7 +479,12 @@ async def wallet(c=Depends(core.need("builder"))):
     held = await pool().fetchval("SELECT COALESCE(sum(price),0) FROM print_orders WHERE requester_id=$1 AND status = ANY($2::text[])", uid, list(ACTIVE))
     incoming = await pool().fetchval("SELECT COALESCE(sum(price),0) FROM print_orders WHERE printer_uid=$1 AND status = ANY($2::text[])", uid, list(ACTIVE))
     return {"balance": await balance(pool(), uid), "held": int(held), "incoming": int(incoming), "tx": [dict(r) for r in tx],
-            "packs": list(PACKS.values()), "currency": CURRENCY, "stripe": bool(STRIPE_KEY)}
+            "packs": list(PACKS.values()), "currency": CURRENCY, "provider": PROVIDER if pay_ready() else None,
+            "stripe": PROVIDER == "stripe" and pay_ready()}
+
+
+def pay_ready() -> bool:
+    return bool(STRIPE_KEY and STRIPE_PK) if PROVIDER == "stripe" else bool(MP_TOKEN) if PROVIDER == "mercadopago" else False
 
 
 class CheckoutIn(BaseModel):
@@ -480,7 +495,8 @@ async def stripe(method: str, path: str, data: dict | None = None) -> dict:
     if not STRIPE_KEY:
         raise HTTPException(503, "Compra de créditos não configurada (STRIPE_SECRET_KEY)")
     async with httpx.AsyncClient(timeout=20) as cl:
-        r = await cl.request(method, "https://api.stripe.com/v1" + path, data=data, auth=(STRIPE_KEY, ""))
+        r = await cl.request(method, "https://api.stripe.com/v1" + path, data=data, auth=(STRIPE_KEY, ""),
+                             headers={"Stripe-Version": STRIPE_VERSION})
     if r.status_code >= 400:
         raise HTTPException(502, "Falha no Stripe: " + str(r.json().get("error", {}).get("message", r.status_code))[:200])
     return r.json()
@@ -488,25 +504,43 @@ async def stripe(method: str, path: str, data: dict | None = None) -> dict:
 
 @router.post("/wallet/checkout")
 async def checkout(b: CheckoutIn, request: Request, c=Depends(core.need("builder"))):
+    """Mesmos parâmetros do APPET (Checkout Studio): formulário embutido do Stripe ou link do Mercado Pago."""
     p = PACKS.get(b.pack)
     if not p:
         raise HTTPException(400, "Pacote inválido")
+    if not pay_ready():
+        raise HTTPException(503, "Compra de créditos não configurada neste servidor")
     base = PUBLIC_URL or str(request.base_url).rstrip("/")
-    uid = uid_of(c)
+    uid, name = uid_of(c), f"{p['credits']} créditos blinknbrick"
+    if PROVIDER == "mercadopago":
+        ref = f"bnb:{uid}:{p['credits']}:{secrets.token_hex(4)}"
+        async with httpx.AsyncClient(timeout=20) as cl:
+            r = await cl.post("https://api.mercadopago.com/checkout/preferences", headers={"Authorization": f"Bearer {MP_TOKEN}"}, json={
+                "items": [{"title": name, "quantity": 1, "unit_price": p["cents"] / 100, "currency_id": CURRENCY.upper()}],
+                "external_reference": ref, "metadata": {"app": APP_TAG, "user_id": uid, "credits": p["credits"]},
+                "back_urls": {k: base + "/?mp=" + k for k in ("success", "failure", "pending")}, "auto_return": "approved",
+                "notification_url": base + "/api/wallet/webhook/mercadopago"})
+        if r.status_code >= 400:
+            raise HTTPException(502, "Falha no Mercado Pago")
+        return {"provider": "mercadopago", "url": r.json()["init_point"]}
     s = await stripe("POST", "/checkout/sessions", {
-        "mode": "payment", "client_reference_id": str(uid),
-        "success_url": base + "/#wallet=ok&sid={CHECKOUT_SESSION_ID}", "cancel_url": base + "/#wallet=cancel",
+        "ui_mode": "form", "mode": "payment",
         "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": CURRENCY,
-        "line_items[0][price_data][unit_amount]": str(p["cents"]),
-        "line_items[0][price_data][product_data][name]": f"{p['credits']} créditos blinknbrick",
-        "metadata[user_id]": str(uid), "metadata[credits]": str(p["credits"])})
-    return {"url": s["url"], "id": s["id"]}
+        "line_items[0][price_data][unit_amount]": str(p["cents"]), "line_items[0][price_data][product_data][name]": name,
+        "billing_address_collection": "auto", "phone_number_collection[enabled]": "false",
+        "automatic_tax[enabled]": "false", "submit_type": "auto", "integration_identifier": "custom_embedded_web_0001",
+        "return_url": base + "/#wallet=ok", "client_reference_id": f"{APP_TAG}-{uid}",
+        "metadata[app]": APP_TAG, "metadata[user_id]": str(uid), "metadata[credits]": str(p["credits"]),
+        "expires_at": str(int(time.time()) + 23 * 3600), **({"payment_method_configuration": PMC} if PMC else {})})
+    return {"provider": "stripe", "id": s["id"], "client_secret": s["client_secret"], "publishable_key": STRIPE_PK}
 
 
 async def credit_session(s: dict) -> int | None:
     """Credita uma sessão de checkout paga (idempotente: ref única por sessão)."""
     md = s.get("metadata") or {}
-    if s.get("payment_status") != "paid" or not str(md.get("user_id", "")).isdigit() or not str(md.get("credits", "")).isdigit():
+    if md.get("app") != APP_TAG:  # pagamento do APPET (mesma conta Stripe): não é daqui
+        return None
+    if s.get("payment_status") not in ("paid", "no_payment_required") or not str(md.get("user_id", "")).isdigit() or not str(md.get("credits", "")).isdigit():
         return None
     uid, cr = int(md["user_id"]), int(md["credits"])
     if not await pool().fetchval("SELECT 1 FROM users WHERE id=$1", uid):
@@ -523,10 +557,11 @@ class ConfirmIn(BaseModel):
 async def confirm(b: ConfirmIn, c=Depends(core.need("builder"))):
     """Volta do checkout: confere a sessão direto no Stripe (não depende do webhook ter chegado)."""
     s = await stripe("GET", "/checkout/sessions/" + b.session_id)
-    if str((s.get("metadata") or {}).get("user_id")) != str(uid_of(c)):
+    md = s.get("metadata") or {}
+    if md.get("app") != APP_TAG or str(md.get("user_id")) != str(uid_of(c)):
         raise HTTPException(403, "Esta compra é de outra conta")
     ok = await credit_session(s)
-    return {"paid": bool(ok), "balance": await balance(pool(), uid_of(c))}
+    return {"paid": bool(ok), "status": s.get("status"), "balance": await balance(pool(), uid_of(c))}
 
 
 def stripe_sig_ok(payload: bytes, header: str, secret: str, now: float | None = None, tolerance=300) -> bool:
@@ -544,15 +579,69 @@ def stripe_sig_ok(payload: bytes, header: str, secret: str, now: float | None = 
 
 @router.post("/stripe/webhook")
 async def stripe_webhook(request: Request):
-    if not STRIPE_WHSEC:
+    if not STRIPE_WHSECS:
         raise HTTPException(503, "Webhook não configurado")
     payload = await request.body()
-    if not stripe_sig_ok(payload, request.headers.get("stripe-signature", ""), STRIPE_WHSEC):
+    sig = request.headers.get("stripe-signature", "")
+    if not any(stripe_sig_ok(payload, sig, sec) for sec in STRIPE_WHSECS):
         raise HTTPException(400, "Assinatura inválida")
     ev = json.loads(payload)
     if ev.get("type") in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
         await credit_session(ev["data"]["object"])
     return {"ok": True}
+
+
+# ---------- Mercado Pago (alternativa, PAYMENT_PROVIDER=mercadopago) ----------
+async def mp_payment(pid: str) -> dict:
+    async with httpx.AsyncClient(timeout=20) as cl:
+        r = await cl.get(f"https://api.mercadopago.com/v1/payments/{pid}", headers={"Authorization": f"Bearer {MP_TOKEN}"})
+    return r.json() if r.status_code == 200 else {}
+
+
+async def credit_mp(pay: dict) -> int | None:
+    """Pagamento aprovado e com a referência deste app; o valor tem de bater com o pacote (nunca confia no navegador)."""
+    m = re.match(r"^bnb:(\d+):(\d+):[0-9a-f]+$", str(pay.get("external_reference", "")))
+    if pay.get("status") != "approved" or not m:
+        return None
+    uid, cr = int(m[1]), int(m[2])
+    pk = PACKS.get(str(cr))
+    if not pk or round(float(pay.get("transaction_amount") or 0) * 100) != pk["cents"]:
+        return None
+    if not await pool().fetchval("SELECT 1 FROM users WHERE id=$1", uid):
+        return None
+    await add_tx(pool(), uid, cr, "purchase", ref=f"mp:{pay.get('id')}", note=f"Compra de {cr} créditos")
+    return uid
+
+
+@router.post("/wallet/webhook/mercadopago")
+async def mp_webhook(request: Request):
+    if not MP_TOKEN:
+        raise HTTPException(503, "Mercado Pago não configurado")
+    q = request.query_params
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    pid = q.get("data.id") or q.get("id") or str((body.get("data") or {}).get("id") or "")
+    if (q.get("type") or q.get("topic") or body.get("type")) == "payment" and pid.isdigit():
+        await credit_mp(await mp_payment(pid))  # consulta o pagamento direto no Mercado Pago
+    return {"ok": True}
+
+
+class MpConfirmIn(BaseModel):
+    payment_id: str = Field(max_length=30, pattern=r"^\d+$")
+
+
+@router.post("/wallet/confirm-mp")
+async def mp_confirm(b: MpConfirmIn, c=Depends(core.need("builder"))):
+    if not MP_TOKEN:
+        raise HTTPException(503, "Mercado Pago não configurado")
+    pay = await mp_payment(b.payment_id)
+    m = re.match(r"^bnb:(\d+):", str(pay.get("external_reference", "")))
+    if not m or int(m[1]) != uid_of(c):
+        raise HTTPException(403, "Esta compra é de outra conta")
+    ok = await credit_mp(pay)
+    return {"paid": bool(ok), "balance": await balance(pool(), uid_of(c))}
 
 
 class GrantIn(BaseModel):
