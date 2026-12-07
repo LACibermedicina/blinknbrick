@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Configuração inicial da VPS (Ubuntu/Debian). Rode como root:
-#   REPO_URL=git@github.com:SEU_USUARIO/blinknbrick.git CERTBOT_EMAIL=voce@exemplo.com \
-#   ADMIN_EMAIL=voce@exemplo.com bash setup-vps.sh
+# Configuração inicial da VPS (Ubuntu/Debian). Rode como root, de qualquer pasta (o script baixa o repositório):
+#   curl -fsSL https://raw.githubusercontent.com/LACibermedicina/blinknbrick/main/scripts/setup-vps.sh -o /tmp/setup-vps.sh
+#   REBRICKABLE_API_KEY=... bash /tmp/setup-vps.sh        (ADMIN_EMAIL opcional: padrão = 1º ADMIN_EMAILS do APPET)
+# Opcionais: CERTBOT_EMAIL (padrão: ADMIN_EMAIL), REPO_URL (padrão: o repositório público), APPET_ENV_FILE
+# (padrão: /opt/appet/server/.env — de onde vêm as chaves compartilhadas com o APPET: Stripe/Mercado Pago, Agora, Anthropic).
 # O servidor é compartilhado com o APPET: o blinknbrick roda numa porta livre acima de 1000 (só em 127.0.0.1)
 # e é publicado pelo nginx/Caddy que já existe no servidor (scripts/host-proxy.sh), sem disputar as portas 80/443.
 set -euo pipefail
@@ -10,7 +12,16 @@ DOMAIN="blinknbrick.m3d.pro"
 EXPECT_IP="${EXPECT_IP:-159.223.22.82}"
 APP_DIR="/opt/${PROJETO_NOME}"
 OWNER="${SUDO_USER:-root}"
-: "${REPO_URL:?defina REPO_URL}" "${CERTBOT_EMAIL:?defina CERTBOT_EMAIL}" "${ADMIN_EMAIL:?defina ADMIN_EMAIL}"
+REPO_URL="${REPO_URL:-https://github.com/LACibermedicina/blinknbrick.git}"
+APPET_ENV_FILE="${APPET_ENV_FILE:-/opt/appet/server/.env}"
+# sem ADMIN_EMAIL, usa o primeiro administrador do APPET
+if [ -z "${ADMIN_EMAIL:-}" ] && [ -f "$APPET_ENV_FILE" ]; then
+  ADMIN_EMAIL="$(grep -E '^ADMIN_EMAILS=' "$APPET_ENV_FILE" | tail -1 | cut -d= -f2- | tr -d '"'"'"' ' | cut -d, -f1 || true)"
+fi
+: "${ADMIN_EMAIL:?defina ADMIN_EMAIL (e-mail da conta de administrador do app)}"
+CERTBOT_EMAIL="${CERTBOT_EMAIL:-$ADMIN_EMAIL}"
+case "$ADMIN_EMAIL$CERTBOT_EMAIL" in *…*|*"..."*) echo "ERRO: troque … pelo seu e-mail de verdade." >&2; exit 1;; esac
+echo "==> Administrador do app: ${ADMIN_EMAIL}"
 [ "$(id -u)" = 0 ] || { echo "Rode como root (sudo -E)." >&2; exit 1; }
 
 echo "==> DNS: ${DOMAIN} deve apontar para ${EXPECT_IP}"
@@ -57,13 +68,31 @@ JWT_SECRET=$(openssl rand -hex 32)
 ADMIN_EMAIL=${ADMIN_EMAIL}
 CERTBOT_EMAIL=${CERTBOT_EMAIL}
 APP_PORT=${APP_PORT_LIVRE}
-ANTHROPIC_API_KEY=
 AI_MODEL=claude-haiku-5-5
 ENV
   chown "$OWNER": .env
-  echo "   -> Edite ${APP_DIR}/.env e preencha ANTHROPIC_API_KEY (tradução e avatar)."
+  echo "   -> .env criado (segredos do banco e do login gerados aqui)."
 fi
 grep -q '^APP_PORT=' .env || echo "APP_PORT=${APP_PORT_LIVRE}" >> .env
+
+# preenche uma chave do .env só se ela estiver vazia ou ausente (nunca sobrescreve o que já foi configurado)
+put(){ local k="$1" v="$2"; [ -n "$v" ] || return 0
+  if grep -qE "^${k}=.+" .env; then return 0; fi
+  if grep -q "^${k}=" .env; then sed -i "/^${k}=$/d" .env; fi
+  printf '%s=%s\n' "$k" "$v" >> .env; echo "   -> ${k} configurada"; }
+echo "==> Chaves"
+put REBRICKABLE_API_KEY "${REBRICKABLE_API_KEY:-}"
+if [ -f "$APPET_ENV_FILE" ]; then
+  echo "   (copiando as chaves compartilhadas de ${APPET_ENV_FILE}: mesma configuração de pagamento do APPET)"
+  for k in PAYMENT_PROVIDER STRIPE_SECRET_KEY STRIPE_PUBLISHABLE_KEY STRIPE_PMC_TEST STRIPE_PMC_LIVE STRIPE_PAYMENT_METHOD_CONFIGURATION \
+           MERCADOPAGO_ACCESS_TOKEN AGORA_APP_ID AGORA_APP_CERTIFICATE ANTHROPIC_API_KEY; do
+    v="$(grep -E "^${k}=" "$APPET_ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' || true)"
+    put "$k" "$v"
+  done
+else
+  echo "   AVISO: ${APPET_ENV_FILE} não encontrado; preencha STRIPE_* e as demais chaves em ${APP_DIR}/.env"
+fi
+chmod 600 .env
 
 echo "==> Deploy (containers em 127.0.0.1:${APP_PORT_LIVRE})"
 sudo -u "$OWNER" -H bash scripts/deploy.sh
@@ -71,3 +100,5 @@ sudo -u "$OWNER" -H bash scripts/deploy.sh
 echo "==> Proxy reverso do servidor + HTTPS (mesmo nginx/Caddy do APPET)"
 bash scripts/host-proxy.sh
 echo "Pronto: https://${DOMAIN}"
+echo "Falta só o webhook do Stripe: crie o endpoint https://${DOMAIN}/api/stripe/webhook (eventos checkout.session.completed e"
+echo "checkout.session.async_payment_succeeded), ponha o whsec_ em STRIPE_WEBHOOK_SECRET no ${APP_DIR}/.env e rode: cd ${APP_DIR} && make up"
