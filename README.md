@@ -1,6 +1,6 @@
 # blinknbrick
 
-Desktop web para montar figuras de blocos estilo LEGO: **BrickMaster** (editor 3D com passos, peças, desenho técnico, STL para impressão 3D, manual e relatório em PDF), grafo de montagem, agenda, amigos, comunidade com ranking e votos, chat com vídeo em grupo, o assistente **Brick** com IA, **Peças 3D** (base de peças customizadas e criador), **Rede 3D** (makers, impressores e pedidos de impressão com créditos), **📸 Importar por imagem** e **🏗️ Montagem** (composição interativa com o catálogo Rebrickable/LDraw).
+Desktop web de engenharia paramétrica para blocos de montar compatíveis com o **Sistema de Encaixe Padrão 8mm** (passo 8 mm, pino Ø4,8 mm, altura 3,2 mm): **BrickMaster** (editor 3D com passos, desenho técnico, STL, manual e relatório em PDF), **🛠️ Estúdio Paramétrico** (Blocos Paramétricos Customizados, peças por medidas, desenho técnico e fotos), **🗺️ Planejamento Virtual** e **📸 Identificar por imagem** (referência externa via Rebrickable), **Rede 3D** (makers, impressores e pedidos com créditos), grafo de montagem, agenda, amigos, comunidade, chat com vídeo e o assistente **Brick**. Ferramenta independente, sem afiliação a fabricantes de brinquedos.
 
 Versão atual: veja [`VERSION`](VERSION).
 
@@ -8,7 +8,7 @@ Versão atual: veja [`VERSION`](VERSION).
 
 | Serviço | Pasta | O que faz |
 |---|---|---|
-| `proxy` | `nginx/`, `frontend/` | nginx: serve o front estático, TLS (Let's Encrypt), CSP, limites de taxa e proxy para a API e a IA |
+| `proxy` | `nginx/`, `frontend/` | nginx interno: serve o front estático, CSP, limites de taxa e proxy para a API e a IA. Publicado só em `127.0.0.1:APP_PORT` (porta livre > 1000); o HTTPS fica no nginx/Caddy do servidor |
 | `api` | `backend/` | FastAPI + Postgres: contas (RBAC), perfil/avatar, nuvem de projetos e agenda, amigos, comunidade, WebSocket do chat, tokens de vídeo da Agora.io, Rede 3D (`market.py`), LGPD (exportar/apagar) |
 | `ai` | `ai/` | Tradução da interface, o assistente Brick e a leitura de desenhos técnicos (API da Anthropic) |
 | `db` | — | Postgres 16 |
@@ -37,8 +37,14 @@ Os testes de integração da API (`backend/tests/test_api.py`) precisam de Postg
 
 ## Deploy (VPS)
 
-1. Primeira vez, como root na VPS: `REPO_URL=… CERTBOT_EMAIL=… ADMIN_EMAIL=… bash scripts/setup-vps.sh` (Docker, firewall, `.env` com segredos gerados, certificado e renovação).
-2. Atualizações: `make up` (ou `bash scripts/deploy.sh`) na VPS: puxa a `main`, baixa o vendor, sobe os containers e recarrega o nginx.
+O servidor (159.223.22.82) é compartilhado com o APPET, que já usa as portas 80/443. Por isso o blinknbrick segue o mesmo modelo dele:
+os containers ficam só em `127.0.0.1:APP_PORT` (uma porta livre acima de 1000, gravada no `.env`) e o nginx (ou Caddy) do servidor
+publica `blinknbrick.m3d.pro` com HTTPS, encaminhando para essa porta.
+
+1. Primeira vez, como root na VPS: `REPO_URL=… CERTBOT_EMAIL=… ADMIN_EMAIL=… bash scripts/setup-vps.sh`. Ele instala o Docker,
+   escolhe a porta livre (8090–8999), cria o `.env` com segredos gerados, sobe os containers e roda `scripts/host-proxy.sh`
+   (virtual host no nginx/Caddy existente + certificado).
+2. Atualizações: `make up` (ou `bash scripts/deploy.sh`) na VPS.
 
 Depois do primeiro deploy, faça commit do `vendor.lock` gerado na VPS para fixar os hashes das bibliotecas.
 
@@ -50,16 +56,19 @@ A API emite um token RTC (AccessToken2) por sala em `GET /api/video/token?room=�
 
 Projetos do BrickMaster e notas da Agenda ficam no navegador e são copiados para `/api/data/{projects,agenda}` da conta. Cada item tem `upd` (última alteração) e cada exclusão deixa uma lápide; a sincronização junta os dois lados item a item (`frontend/assets/sync.js`). Se outra conta entrar no mesmo navegador, o app pergunta se junta ou troca os dados.
 
-## Peças 3D
+## 🛠️ Estúdio Paramétrico (geração 3D customizada)
 
-Base de peças customizadas, com malhas geradas no navegador (`frontend/assets/mesh.js`, sem dependências; malhas fechadas, conferidas em `tests/mesh.test.js`):
+Toda geometria é gerada por código paramétrico próprio no navegador (`frontend/assets/mesh.js`, malhas fechadas conferidas em `tests/mesh.test.js`):
 
-- **Desenho técnico**: placa com furos e cantos arredondados, cilindro, bucha e bloco fora do acervo, por medidas digitadas ou lidas de uma foto/scan do desenho pela IA (`POST /ai/drawing`, que o usuário revisa antes de salvar).
-- **Fotos**: relevo, litofania, cartoon 3D (cores reduzidas, contorno e um degrau por cor, com STL por cor em .zip para multicor) e silhueta extrudada.
-- **STL enviado** (até 8 MB).
-- **Acervo de fábrica** (semeado na inicialização, ajustável e copiável): *Telhado 2×2 com janela* e *Placa com dobradiça 1×2 + 2×2* (print-in-place), modelados por sólidos construtivos (CSG).
+- **Bloco Paramétrico Customizado** (`block`): entrada neutra `{gridX, gridY, heightUnits, interfaceType}` (pinos, liso ou rampa 45°).
+  Só as medidas funcionais de encaixe são padrão; o resto é desenho para manufatura aditiva: folga configurável (0,05–0,3 mm),
+  chanfro de base contra o pé de elefante, teto da cavidade com chanfros de 45° (sem suporte), topo dos pinos chanfrado e
+  retenção por nervuras próprias (estrela diagonal entre 4 pinos ou lâmina entre 2), sem tubos.
+- **Por medidas ou desenho técnico**: placa com furos e cantos arredondados, cilindro, bucha; a IA lê foto/scan do desenho (`POST /ai/drawing`) e o usuário revisa.
+- **Fotos**: relevo, litofania, cartoon 3D (um degrau por cor, STL por cor em .zip) e silhueta.
+- **STL enviado** (até 8 MB) e **acervo de fábrica** (desenhos do usuário: rampa 2×2 com janela e placa articulada 1×2 + 2×2 impressa já montada).
 
-O servidor guarda só os parâmetros e a imagem já processada (pequena); o STL é gerado na hora de baixar. Peças públicas exigem o perfil de maker.
+O servidor guarda só parâmetros e a imagem processada. Antes de exportar ou publicar, o usuário confirma que é o único responsável pela originalidade do que inseriu.
 
 ## Rede 3D (makers, impressores e pedidos)
 
@@ -76,15 +85,23 @@ O servidor guarda só os parâmetros e a imagem já processada (pequena); o STL 
 3. Mercado Pago (se `PAYMENT_PROVIDER=mercadopago`): a notificação vai para `https://blinknbrick.m3d.pro/api/wallet/webhook/mercadopago` (enviada automaticamente em cada pagamento).
 4. Testes com chave `sk_test_`: cartão `4242 4242 4242 4242` (aprovado), `4000 0025 0000 3155` (pede autenticação).
 
-## Catálogo, 📸 Importar por imagem e 🏗️ Montagem
+## 🗺️ Planejamento Virtual e 📸 Identificar por imagem (referência externa)
 
-- **Catálogo** (`backend/catalog.py`): peças, categorias e cores do [Rebrickable](https://rebrickable.com) (CSV públicos, importados sozinhos na primeira inicialização e de novo em `POST /api/admin/catalog/import`; até lá vale um repertório inicial de ~40 peças básicas). As ~70 categorias são reunidas em grupos (tijolos, placas, azulejos, telhados, Technic, minifiguras…). Com `REBRICKABLE_API_KEY`, cada peça ganha a imagem oficial e os IDs no BrickLink, BrickOwl, LDraw e LEGO; sem a chave, os links usam o próprio código da peça.
-- **Geometria 3D**: o servidor baixa o `.dat` da peça e os subarquivos na biblioteca [LDraw](https://www.ldraw.org) (CC BY 4.0), achata em triângulos (mm, Z para cima) e guarda (`GET /api/ldraw/<peça>.bin`). Se a LDraw não responder, tijolos, placas e azulejos são gerados pelo nome.
-- **📸 Importar por imagem**: fotos de peças são reconhecidas pelo [Brickognize](https://brickognize.com); para cada candidato, links do Rebrickable, BrickLink, BrickOwl e LDraw, e as ações: ➕ guardar no repertório (com a cor), 🏗️ usar na Montagem, ⬇️ STL para imprimir, 💾 salvar na base de peças. Peça desconhecida: gerar a partir da foto (cartoon, relevo, litofania, silhueta ou medidas pela IA).
-- **🏗️ Montagem**: paleta por grupos e categorias (busca, "só meu repertório"), placa de 32×32 pinos com empilhamento automático.
-  - Colocar: arraste da paleta para a placa, ou clique na peça e depois na placa (repete até Esc).
-  - Mover: clique para selecionar e arraste.
-  - Vista: segure **Espaço** e mova o mouse para girar; roda para zoom; arrastar no vazio desloca.
-  - Apagar: **Delete**/Backspace ou arraste até a 🗑️ lixeira.
-  - Outros atalhos: **R** gira a peça, setas movem, Ctrl+Z desfaz.
-  - Montagens salvas na conta, rascunho automático no navegador. Lista de peças com o que você tem e links de compra. Exporta `.ldr` (LDView, LeoCAD, BrickLink Studio), CSV no formato do Rebrickable e STL.
+- **Catálogo de referência** (`backend/catalog.py`): peças, categorias e cores do [Rebrickable](https://rebrickable.com) (CSV públicos, importados na primeira
+  inicialização; antes disso vale um repertório inicial), reunidos em grupos. Com `REBRICKABLE_API_KEY`, imagem oficial e IDs no BrickLink/BrickOwl,
+  consultados só pelo servidor (≤ 1 req/s, cache de 90 dias). Nenhuma geometria de peça comercial é baixada ou distribuída.
+- **Modelo neutro**: cada peça vira `{gridX, gridY, heightUnits, interfaceType}` sem o código da peça; tijolos, placas, azulejos e rampas 45° viram
+  Peças Compatíveis no Estúdio. Formas sem equivalente paramétrico e **categorias protegidas** (figuras e acessórios, animais/criaturas,
+  estampadas/adesivos/licenciadas) são só *Referência Visual de Planejamento Virtual (Exportação 3D indisponível)*, travadas no servidor e na interface.
+- **📸 Identificar por imagem**: o [Brickognize](https://brickognize.com) reconhece a peça na foto; links do Rebrickable, BrickLink e BrickOwl;
+  guardar no repertório, planejar, ou gerar a Peça Compatível no Estúdio. Peça desconhecida: criar uma nova a partir da foto.
+- **🗺️ Planejamento Virtual**: paleta por grupos (busca, "só meu repertório"), placa de 32×32 pinos com empilhamento.
+  Arraste da paleta (ou clique e clique na placa), clique para selecionar e arraste para mover, **Espaço** + mouse gira a vista,
+  **Delete**/lixeira apagam, **R** gira, setas movem, Ctrl+Z desfaz. Lista de peças (CSV no formato do Rebrickable) e STL só das Peças Compatíveis.
+
+## Propriedade intelectual
+
+O projeto segue [docs/DIRETRIZES-PI.md](docs/DIRETRIZES-PI.md): interoperabilidade técnica, não cópia; catálogo externo só como referência;
+trava de categorias protegidas; desenho próprio para impressão 3D; nomenclatura neutra; áreas separadas (Planejamento Virtual × Estúdio Paramétrico);
+aviso de responsabilidade do usuário e moderação com Notice & Takedown (`is_public`, `moderation_status`, `dmca_takedown_flag`;
+`POST /api/admin/takedown`). Novas features passam por essa avaliação antes do código (ver `CLAUDE.md`).

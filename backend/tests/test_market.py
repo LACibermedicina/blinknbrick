@@ -189,3 +189,20 @@ def test_mercadopago_credit_checks_amount_and_account(client, monkeypatch):
         assert client.post("/api/wallet/webhook/mercadopago", params={"type": "payment", "data.id": pid}).status_code == 200
     assert client.get("/api/wallet", headers=rh).json()["balance"] == 20
     assert client.post("/api/wallet/confirm-mp", headers=user(client), json={"payment_id": "1"}).status_code == 403
+
+
+def test_takedown_hides_public_part_but_owner_still_sees(client):
+    adm = user(client, os.environ["ADMIN_EMAIL"])
+    ph, _ = printer(client)  # maker: pode publicar
+    pid = client.post("/api/parts", headers=ph, json={"name": "Logo de terceiro", "kind": "plate", "params": {"w": 30, "d": 30, "h": 2},
+                                                      "visibility": "public"}).json()["id"]
+    other = user(client)
+    assert any(p["id"] == pid for p in client.get("/api/parts", headers=other).json())
+    assert client.post("/api/admin/takedown", headers=other, json={"kind": "part", "id": pid}).status_code == 403
+    assert client.post("/api/admin/takedown", headers=adm, json={"kind": "part", "id": pid, "reason": "Notificação DMCA #12"}).status_code == 200
+    assert not any(p["id"] == pid for p in client.get("/api/parts", headers=other).json())
+    assert client.get(f"/api/parts/{pid}", headers=other).status_code == 404
+    mine = client.get(f"/api/parts/{pid}", headers=ph).json()
+    assert mine["removed"] and mine["takedown_reason"] == "Notificação DMCA #12"
+    client.post("/api/admin/takedown", headers=adm, json={"kind": "part", "id": pid, "restore": True})
+    assert client.get(f"/api/parts/{pid}", headers=other).status_code == 200

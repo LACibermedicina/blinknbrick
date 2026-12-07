@@ -1,18 +1,21 @@
-"""Catálogo de peças (repertório) para os painéis de Montagem e Importar por imagem.
+"""Catálogo externo de peças: camada de REFERÊNCIA LÓGICA para o Planejamento Virtual (Montagem e Identificar por imagem).
 
-Fontes (crédito exibido no app):
-- Rebrickable (rebrickable.com): peças, categorias e cores, pelos arquivos CSV públicos (atualizados todo mês).
-  Com REBRICKABLE_API_KEY, os detalhes de cada peça (imagem oficial e IDs no BrickLink, BrickOwl, LDraw e LEGO)
-  são buscados sob demanda e guardados.
-- LDraw (library.ldraw.org, CC BY 4.0): geometria 3D das peças. O servidor baixa o .dat e os subarquivos,
-  achata em triângulos (mm, Z para cima) e guarda o resultado.
-- Brickognize (brickognize.com): reconhecimento de peça por foto.
-- BrickLink e BrickOwl: só links para as páginas das peças.
+Diretrizes de PI (docs/DIRETRIZES-PI.md):
+- Nenhuma malha 3D de peça comercial é baixada, guardada ou distribuída. O catálogo fornece só nome, categoria, imagem
+  de referência e links. Para o motor 3D, cada peça vira um modelo NEUTRO {gridX, gridY, heightUnits, interfaceType},
+  sem o código da peça; o Estúdio Paramétrico gera geometria própria (mesh.js → block) a partir dele.
+- Trava de categorias protegidas (minifiguras e acessórios, animais/criaturas, estampadas/adesivos/licenciadas):
+  só referência visual, sem modelo 3D (o servidor recusa; a interface mostra o aviso).
+- A API do Rebrickable é usada só aqui no servidor (a chave nunca vai ao navegador), no máximo 1 requisição/s,
+  com cache de 90 dias.
+
+Fontes (crédito exibido no app): Rebrickable (CSV públicos e API), Brickognize (reconhecimento por foto);
+BrickLink e BrickOwl só por links.
 """
-import asyncio, csv, gzip, io, json, logging, math, os, re, struct, time
+import asyncio, csv, gzip, io, json, logging, os, re, time
 
 import asyncpg, httpx
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import main as core
@@ -21,7 +24,6 @@ router = APIRouter(prefix="/api")
 log = logging.getLogger("catalog")
 RB_KEY = os.getenv("REBRICKABLE_API_KEY", "").strip()
 RB_CDN = "https://cdn.rebrickable.com/media/downloads/"
-LDRAW = "https://library.ldraw.org/library/"
 BRICKOGNIZE = os.getenv("BRICKOGNIZE_URL", "https://api.brickognize.com/predict/parts/")
 UA = {"User-Agent": "blinknbrick/0.4 (+https://github.com/LACibermedicina/blinknbrick)"}
 PART_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
@@ -33,8 +35,8 @@ CREATE TABLE IF NOT EXISTS cat_parts(
   img_url TEXT, ext JSONB, ext_at TIMESTAMPTZ);
 CREATE INDEX IF NOT EXISTS cat_parts_cat ON cat_parts(cat_id, part_num);
 CREATE TABLE IF NOT EXISTS cat_colors(id INT PRIMARY KEY, name TEXT NOT NULL, rgb TEXT NOT NULL, trans BOOL NOT NULL DEFAULT false);
-CREATE TABLE IF NOT EXISTS ldraw_files(name TEXT PRIMARY KEY, body TEXT, fetched_at TIMESTAMPTZ DEFAULT now());
-CREATE TABLE IF NOT EXISTS ldraw_mesh(part TEXT PRIMARY KEY, data BYTEA NOT NULL, created_at TIMESTAMPTZ DEFAULT now());
+DROP TABLE IF EXISTS ldraw_mesh;   -- versões anteriores guardavam geometria de peças comerciais: removida (diretrizes de PI)
+DROP TABLE IF EXISTS ldraw_files;
 CREATE TABLE IF NOT EXISTS inventory(
   user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE, part_num TEXT NOT NULL, color_id INT NOT NULL DEFAULT 71,
   qty INT NOT NULL CHECK(qty >= 0), updated_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY(user_id, part_num, color_id));
@@ -45,9 +47,12 @@ CREATE INDEX IF NOT EXISTS builds_user ON builds(user_id, updated_at DESC);
 """
 
 # grupos de peças: as ~70 categorias do Rebrickable reunidas em famílias (a primeira regra que casar vence)
+# categorias protegidas: só referência visual de planejamento, nunca modelo 3D
+PROTECTED_CAT = re.compile(r"minifig|animal|creature|printed|sticker|licen|figure|duplo.*(figure|animal)|bionicle|head|hair|headwear", re.I)
+PROTECTED_NAME = re.compile(r"\b(print(ed)?|pattern|sticker|decorat|minifig|torso|legs?\b|headgear|hair|helmet|animal|creature)", re.I)
 FAMILIES = [("Placas", "🟫", r"^plates|baseplate|wedge plate"), ("Telhados e rampas", "🏠", r"slope|wedge"),
             ("Azulejos", "⬜", r"^tiles"), ("Tijolos", "🧱", r"^bricks|^brick"), ("Technic", "⚙️", r"technic|pneumatic|power functions|electronics"),
-            ("Minifiguras", "🧑", r"minifig"), ("Rodas e veículos", "🛞", r"wheel|tyre|tire|vehicle|steering|train|mudguard"),
+            ("Figuras (referência)", "🧑", r"minifig|figure"), ("Rodas e veículos", "🛞", r"wheel|tyre|tire|vehicle|steering|train|mudguard"),
             ("Portas e janelas", "🚪", r"window|door|windscreen|glass"), ("Natureza", "🌳", r"plant|animal|rock"),
             ("Conectores e dobradiças", "🔗", r"hinge|clip|bar|joint|turntable|connector|bracket"),
             ("Redondas e cúpulas", "⚪", r"round|cone|dish|cylinder"), ("Outras", "🧩", r".")]
@@ -167,7 +172,7 @@ async def groups(c=Depends(core.need("builder"))):
 
 
 def img_of(part_num: str, img_url: str | None) -> str:
-    # sem a API, a renderização LDraw do Rebrickable (cinza-claro) serve de miniatura
+    # sem a API, a imagem genérica do Rebrickable (cinza-claro) serve de referência visual
     return img_url or f"https://cdn.rebrickable.com/media/parts/ldraw/71/{part_num}.png"
 
 
@@ -191,39 +196,85 @@ async def parts(q: str = "", cat: int | None = None, family: int | None = None, 
         "ORDER BY (lower(p.part_num)=lower($2)) DESC, length(p.name), p.part_num LIMIT $6 OFFSET $7",
         uid, q, cat, cats, mine, limit, offset)
     return [{"part_num": r["part_num"], "name": r["name"], "cat_id": r["cat_id"], "cat": r["cat"],
-             "img": img_of(r["part_num"], r["img_url"]), "have": r["have"]} for r in rows]
+             "img": img_of(r["part_num"], r["img_url"]), "have": r["have"], "model": neutral(r["name"], r["cat"])} for r in rows]
+
+
+_rb_lock, _rb_last = asyncio.Lock(), [0.0]
+RB_CACHE_S = 90 * 86400
+
+
+async def rb_get(url: str):
+    """Uma requisição por vez à API do Rebrickable, com no mínimo 1 s entre elas."""
+    async with _rb_lock:
+        wait = 1.0 - (time.monotonic() - _rb_last[0])
+        if wait > 0:
+            await asyncio.sleep(wait)
+        try:
+            async with httpx.AsyncClient(timeout=10, headers={**UA, "Authorization": "key " + RB_KEY}) as cl:
+                return await cl.get(url)
+        finally:
+            _rb_last[0] = time.monotonic()
 
 
 async def rb_details(part_num: str) -> dict | None:
-    """Detalhes do Rebrickable (imagem e IDs externos), guardados por 30 dias."""
+    """Detalhes do Rebrickable (imagem de referência e IDs no BrickLink/BrickOwl), guardados por 90 dias."""
     r = await pool().fetchrow("SELECT ext,ext_at,img_url FROM cat_parts WHERE part_num=$1", part_num)
-    if r and r["ext"] and r["ext_at"] and time.time() - r["ext_at"].timestamp() < 30 * 86400:
+    if r and r["ext"] and r["ext_at"] and time.time() - r["ext_at"].timestamp() < RB_CACHE_S:
         return json.loads(r["ext"])
     if not RB_KEY:
         return None
     try:
-        async with httpx.AsyncClient(timeout=10, headers={**UA, "Authorization": "key " + RB_KEY}) as cl:
-            x = await cl.get(f"https://rebrickable.com/api/v3/lego/parts/{part_num}/")
+        x = await rb_get(f"https://rebrickable.com/api/v3/lego/parts/{part_num}/")
         if x.status_code != 200:
             return None
         d = x.json()
     except Exception:
         return None
-    ext = {k: [str(v) for v in (d.get("external_ids") or {}).get(k, [])][:5] for k in ("BrickLink", "BrickOwl", "LDraw", "LEGO")}
+    ext = {k: [str(v) for v in (d.get("external_ids") or {}).get(k, [])][:5] for k in ("BrickLink", "BrickOwl")}
     await pool().execute("UPDATE cat_parts SET ext=$2::jsonb,ext_at=now(),img_url=COALESCE($3,img_url) WHERE part_num=$1",
                          part_num, json.dumps(ext), d.get("part_img_url"))
     return ext
 
 
 def refs(part_num: str, ext: dict | None) -> dict:
+    """Só links de referência externa (nenhum arquivo de geometria)."""
     ext = ext or {}
     bl = (ext.get("BrickLink") or [part_num])[0]
     bo = (ext.get("BrickOwl") or [None])[0]
-    ld = (ext.get("LDraw") or [part_num])[0]
     return {"rebrickable": f"https://rebrickable.com/parts/{part_num}/",
             "bricklink": f"https://www.bricklink.com/v2/catalog/catalogitem.page?P={bl}",
-            "brickowl": f"https://www.brickowl.com/search/catalog?query={bo or part_num}",
-            "ldraw": f"{LDRAW}official/parts/{ld}.dat", "ids": {"BrickLink": bl, "BrickOwl": bo, "LDraw": ld, "LEGO": (ext.get("LEGO") or [None])[0]}}
+            "brickowl": f"https://www.brickowl.com/search/catalog?query={bo or part_num}"}
+
+
+# ---------- modelo neutro para o motor 3D ----------
+DIMS = re.compile(r"(\d+)\s*x\s*(\d+)(?:\s*x\s*(\d+))?", re.I)
+
+
+def neutral(name: str, cat: str | None) -> dict:
+    """Converte a referência externa em {gridX, gridY, heightUnits, interfaceType}, sem nenhum código de peça.
+    export3d só para formas que o Estúdio Paramétrico gera com desenho próprio (tijolo, placa, azulejo, rampa 45°)."""
+    name, cat = name or "", cat or ""
+    m = DIMS.search(name)
+    gx, gy = (int(m[1]), int(m[2])) if m else (1, 1)
+    if PROTECTED_CAT.search(cat) or PROTECTED_NAME.search(name):  # só o volume aproximado, para planejar
+        return {"gridX": min(max(gx, 1), 16), "gridY": min(max(gy, 1), 16), "heightUnits": 3, "interfaceType": "reference",
+                "export3d": False, "protected": True, "reason": "Referência Visual de Planejamento Virtual (Exportação 3D indisponível)"}
+    c, n = cat.lower(), name.lower()
+    iface, hu = "reference", 3
+    special = re.search(r"\b(with|w/|hinge|clip|bar|hole|axle|pin|round|curved|arch|corner|inverted|double|technic|wedge|modified|jumper|grille)\b", n)
+    if c.startswith("bricks") and "sloped" not in c and not special:
+        iface, hu = "studs", 3 * int(m[3]) if m and m[3] else 3
+    elif c.startswith("plates") and not special:
+        iface, hu = "studs", 1
+    elif c.startswith("tiles") and not special:
+        iface, hu = "smooth", 1
+    elif "sloped" in c and re.search(r"45", n) and not special and m and not m[3]:
+        iface, hu = "slope45", 3
+        gx, gy = min(gx, gy), max(gx, gy)  # a rampa desce ao longo do lado maior
+    ok = iface != "reference" and m is not None and 1 <= gx <= 16 and 1 <= gy <= 16 and 1 <= hu <= 12
+    return {"gridX": min(max(gx, 1), 16), "gridY": min(max(gy, 1), 16), "heightUnits": min(max(hu, 1), 12),
+            "interfaceType": iface if ok else "reference", "export3d": ok, "protected": False,
+            "reason": None if ok else "Forma sem equivalente paramétrico: só referência de planejamento"}
 
 
 @router.get("/catalog/parts/{part_num}")
@@ -236,141 +287,40 @@ async def part(part_num: str, c=Depends(core.need("builder"))):
     ext = await rb_details(part_num)
     img = await pool().fetchval("SELECT img_url FROM cat_parts WHERE part_num=$1", part_num)
     return {"part_num": part_num, "name": r["name"], "cat_id": r["cat_id"], "cat": r["cat"], "material": r["material"],
-            "img": img_of(part_num, img), "refs": refs(part_num, ext)}
+            "img": img_of(part_num, img), "refs": refs(part_num, ext), "model": neutral(r["name"], r["cat"])}
+
+
+@router.get("/catalog/models")
+async def models(p: list[str] = Query(default=[], max_length=300), c=Depends(core.need("builder"))):
+    """Modelos neutros de várias peças de uma vez (para abrir montagens salvas)."""
+    nums = [x for x in dict.fromkeys(p) if PART_RE.match(x)]
+    rows = await pool().fetch("SELECT p.part_num,p.name,k.name AS cat FROM cat_parts p LEFT JOIN cat_categories k ON k.id=p.cat_id "
+                              "WHERE p.part_num=ANY($1::text[])", nums)
+    return {r["part_num"]: neutral(r["name"], r["cat"]) for r in rows}
+
+
+async def is_protected(part_num: str) -> bool:
+    r = await pool().fetchrow("SELECT p.name,k.name AS cat FROM cat_parts p LEFT JOIN cat_categories k ON k.id=p.cat_id WHERE p.part_num=$1", part_num)
+    return bool(r) and neutral(r["name"], r["cat"])["protected"]
+
+
+@router.get("/catalog/parts/{part_num}/model")
+async def part_model(part_num: str, c=Depends(core.need("builder"))):
+    """Entrada do Estúdio Paramétrico: só o modelo neutro (sem código da peça). Recusa categorias protegidas."""
+    if not PART_RE.match(part_num):
+        raise HTTPException(400, "Código de peça inválido")
+    r = await pool().fetchrow("SELECT p.name,k.name AS cat FROM cat_parts p LEFT JOIN cat_categories k ON k.id=p.cat_id WHERE p.part_num=$1", part_num)
+    if not r:
+        raise HTTPException(404, "Peça fora do catálogo")
+    m = neutral(r["name"], r["cat"])
+    if not m["export3d"]:
+        raise HTTPException(403 if m["protected"] else 422, m["reason"])
+    return {k: m[k] for k in ("gridX", "gridY", "heightUnits", "interfaceType")}
 
 
 @router.get("/catalog/colors")
 async def colors(c=Depends(core.need("builder"))):
     return [dict(r) for r in await pool().fetch("SELECT id,name,rgb,trans FROM cat_colors ORDER BY trans, id")]
-
-
-# ---------- geometria LDraw ----------
-LDU = 0.4  # 1 LDU = 0,4 mm
-
-
-def _norm(name: str) -> str:
-    return name.strip().replace("\\", "/").lower()
-
-
-async def ldraw_text(cl, name: str) -> str | None:
-    """Arquivo da biblioteca LDraw (oficial, depois não oficial), guardado no banco."""
-    name = _norm(name)
-    if not re.match(r"^[a-z0-9_./-]{1,80}$", name) or ".." in name:
-        return None
-    hit = await pool().fetchrow("SELECT body FROM ldraw_files WHERE name=$1", name)
-    if hit:
-        return hit["body"]
-    sub = name.split("/")[0] if "/" in name else ""
-    paths = ([f"parts/{name}"] if sub == "s" else [f"p/{name}"] if sub in ("48", "8") else [f"parts/{name}", f"p/{name}"])
-    body = None
-    for lib in ("official", "unofficial"):
-        for p in paths:
-            try:
-                r = await cl.get(LDRAW + f"{lib}/{p}")
-            except Exception:
-                continue
-            if r.status_code == 200 and r.text.lstrip().startswith("0"):
-                body = r.text
-                break
-        if body:
-            break
-    await pool().execute("INSERT INTO ldraw_files(name,body) VALUES($1,$2) ON CONFLICT(name) DO UPDATE SET body=$2,fetched_at=now()", name, body)
-    return body
-
-
-def _mul(A, B):
-    """Matrizes afins 3×4 (linhas [a b c x])."""
-    return [[sum(A[i][k] * B[k][j] for k in range(3)) + (A[i][3] if j == 3 else 0) for j in range(4)] for i in range(3)]
-
-
-def _apply(M, p):
-    return [M[i][0] * p[0] + M[i][1] * p[1] + M[i][2] * p[2] + M[i][3] for i in range(3)]
-
-
-async def ldraw_mesh(part: str, fetcher=None, max_tris=250_000) -> tuple[list, list]:
-    """Achata o .dat e seus subarquivos: triângulos (em LDU, eixos LDraw) e a cor LDraw de cada um (16 = cor da peça)."""
-    files: dict[str, list[str] | None] = {}
-    async with httpx.AsyncClient(timeout=15, headers=UA) as cl:
-        get = fetcher or (lambda n: ldraw_text(cl, n))
-        todo = [_norm(part if part.endswith(".dat") else part + ".dat")]
-        while todo and len(files) < 600:
-            batch = [n for n in dict.fromkeys(todo) if n not in files][:16]
-            todo = [n for n in todo if n not in files and n not in batch]
-            for n, t in zip(batch, await asyncio.gather(*(get(n) for n in batch))):
-                files[n] = t.splitlines() if t else None
-                for ln in files[n] or []:
-                    f = ln.split()
-                    if len(f) >= 15 and f[0] == "1":
-                        sn = _norm(" ".join(f[14:]))
-                        if sn not in files:
-                            todo.append(sn)
-    root = _norm(part if part.endswith(".dat") else part + ".dat")
-    if not files.get(root):
-        raise HTTPException(404, "Peça não encontrada na biblioteca LDraw")
-    tris, cols = [], []
-    I = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]
-
-    def walk(name, M, color, depth):
-        if depth > 14 or len(tris) > max_tris:
-            return
-        for ln in files.get(name) or []:
-            f = ln.split()
-            if not f or f[0] not in ("1", "3", "4"):
-                continue
-            try:
-                cc = int(f[1])
-            except ValueError:
-                continue
-            col = color if cc == 16 else cc
-            if f[0] == "1" and len(f) >= 15:
-                x, y, z, a, b, c, d, e, g, h, i, j = (float(v) for v in f[2:14])
-                walk(_norm(" ".join(f[14:])), _mul(M, [[a, b, c, x], [d, e, g, y], [h, i, j, z]]), col, depth + 1)
-            elif f[0] in ("3", "4"):
-                k = 3 if f[0] == "3" else 4
-                if len(f) < 2 + 3 * k:
-                    continue
-                v = [_apply(M, [float(f[2 + 3 * n]), float(f[3 + 3 * n]), float(f[4 + 3 * n])]) for n in range(k)]
-                tris.append((v[0], v[1], v[2]))
-                cols.append(col)
-                if k == 4:
-                    tris.append((v[0], v[2], v[3]))
-                    cols.append(col)
-
-    walk(root, I, 16, 0)
-    return tris, cols
-
-
-def pack_mesh(tris, cols) -> bytes:
-    """Binário compacto: uint32 n, float32 n×9 (mm, Z para cima), uint16 n cores. Origem LDraw da peça preservada."""
-    out = bytearray(struct.pack("<I", len(tris)))
-    for t in tris:
-        for x, y, z in t:  # LDraw: Y para baixo → (x, z, -y)·0,4 mm
-            out += struct.pack("<3f", x * LDU, z * LDU, -y * LDU)
-    out += struct.pack(f"<{len(cols)}H", *[min(65535, max(0, c)) for c in cols])
-    return bytes(out)
-
-
-_mesh_locks: dict[str, asyncio.Lock] = {}
-
-
-@router.get("/ldraw/{part}.bin")
-async def ldraw(part: str, c=Depends(core.need("builder"))):
-    if not PART_RE.match(part):
-        raise HTTPException(400, "Código de peça inválido")
-    key = part.lower()
-    lock = _mesh_locks.setdefault(key, asyncio.Lock())
-    async with lock:
-        data = await pool().fetchval("SELECT data FROM ldraw_mesh WHERE part=$1", key)
-        if data is None:
-            ext = await rb_details(part) if await pool().fetchval("SELECT 1 FROM cat_parts WHERE part_num=$1", part) else None
-            ld = ((ext or {}).get("LDraw") or [key])[0].lower()
-            tris, cols = await ldraw_mesh(ld)
-            if not tris:
-                raise HTTPException(404, "Peça sem geometria na biblioteca LDraw")
-            data = pack_mesh(tris, cols)
-            await pool().execute("INSERT INTO ldraw_mesh(part,data) VALUES($1,$2) ON CONFLICT(part) DO UPDATE SET data=$2", key, data)
-    _mesh_locks.pop(key, None)
-    return Response(bytes(data), media_type="application/octet-stream", headers={"Cache-Control": "private, max-age=86400"})
 
 
 # ---------- reconhecimento por foto (Brickognize) ----------
@@ -402,7 +352,8 @@ async def recognize(b: RecIn, c=Depends(core.need("builder"))):
         row = await pool().fetchrow("SELECT p.part_num,p.name,p.img_url,k.name AS cat FROM cat_parts p LEFT JOIN cat_categories k ON k.id=p.cat_id "
                                     "WHERE p.part_num=$1 OR p.ext->'BrickLink' ? $1 LIMIT 1", pid)
         bl = next((s.get("url") for s in it.get("external_sites") or [] if s.get("name", "").lower() == "bricklink"), None)
-        out.append({"part_num": row["part_num"] if row else pid, "name": row["name"] if row else str(it.get("name", ""))[:200],
+        nm, ct = (row["name"], row["cat"]) if row else (str(it.get("name", ""))[:200], it.get("category"))
+        out.append({"part_num": row["part_num"] if row else pid, "name": nm, "model": neutral(nm, ct),
                     "score": round(float(it.get("score") or 0), 3), "img": it.get("img_url") or (img_of(row["part_num"], row["img_url"]) if row else None),
                     "category": (row["cat"] if row else None) or it.get("category"), "in_catalog": bool(row),
                     "refs": refs(row["part_num"] if row else pid, None) | ({"bricklink": bl} if bl else {})})

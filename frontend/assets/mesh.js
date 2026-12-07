@@ -8,7 +8,8 @@
    plate      {w,d,h,r,holes:[{x,y,d}]}   placa/chapa com cantos arredondados e furos (desenho técnico)
    cylinder   {d,h}                        cilindro maciço
    tube       {d,di,h}                     bucha / espaçador
-   brick      {w,l,t:'b'|'p',tol,hollow}   bloco compatível fora do acervo
+   block      {gx,gy,hu,iface,clr,foot,hollow}  Bloco Paramétrico Customizado (modelo neutro; ver block())
+   brick      {w,l,t:'b'|'p',tol,hollow}   legado: convertido em block
    relief     {w,base,depth,invert}+img    foto em relevo (claro = alto)
    litho      {w,tmin,tmax}+img            litofania (contraluz: escuro = grosso)
    cartoon    {w,base,step,outline}+img    foto cartunizada: cada cor vira um degrau (troca de filamento por altura)
@@ -87,6 +88,8 @@ function cleanParams(kind,p){p=p&&typeof p==='object'?p:{};
     holes:(Array.isArray(p.holes)?p.holes:[]).slice(0,64).map(o=>({x:num(o&&o.x,0,w,w/2),y:num(o&&o.y,0,d,d/2),d:num(o&&o.d,.5,Math.min(w,d),3)}))}}
   case 'cylinder':return{d:num(p.d,1,400,20),h:num(p.h,.4,400,10)};
   case 'tube':{const d=num(p.d,1.2,400,20);return{d,di:num(p.di,.4,d-.8,Math.min(d-.8,d/2)),h:num(p.h,.4,400,10)}}
+  case 'block':return{gx:Math.round(num(p.gx??p.gridX,1,16,2)),gy:Math.round(num(p.gy??p.gridY,1,16,4)),hu:Math.round(num(p.hu??p.heightUnits,1,12,3)),
+   iface:['studs','smooth','slope45'].includes(p.iface??p.interfaceType)?(p.iface??p.interfaceType):'studs',clr:num(p.clr,.05,.3,.12),foot:num(p.foot,0,.8,.4),hollow:p.hollow!==false};
   case 'brick':return{w:Math.round(num(p.w,1,16,2)),l:Math.round(num(p.l,1,16,4)),t:p.t==='p'?'p':'b',tol:num(p.tol,0,.5,.1),hollow:!!p.hollow};
   case 'relief':return{w:num(p.w,10,300,80),base:num(p.base,.6,20,2),depth:num(p.depth,.2,30,3),invert:!!p.invert};
   case 'litho':{const tmin=num(p.tmin,.4,5,.8);return{w:num(p.w,10,300,100),tmin,tmax:num(p.tmax,tmin+.2,10,3.2)}}
@@ -96,7 +99,6 @@ function cleanParams(kind,p){p=p&&typeof p==='object'?p:{};
    frame:num(p.frame,.4,2,1.2),depth:num(p.depth,.4,.9,.6),shift:num(p.shift,-2,2,0)};
   case 'hinge_plate':return{tol:num(p.tol,0,.3,.1),clear:num(p.clear,.2,.6,.35)};
   case 'stl':return{};
-  case 'ldraw':{const part=String(p.part||'');if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(part))throw new Error('Peça do catálogo inválida');return{part,name:String(p.name||'').slice(0,120)}}
   default:throw new Error('Tipo de peça desconhecido')}}
 const IMG_KINDS=new Set(['relief','litho','cartoon','silhouette']);
 
@@ -107,8 +109,9 @@ function build(kind,params,px){const p=cleanParams(kind,params);
  if(kind==='tube')return tube(p.d,p.di,p.h);
  if(kind==='slope_window')return toTris(slopeWindow(p));
  if(kind==='hinge_plate')return toTris(hingePlate(p));
- if(kind==='brick'){if(typeof BM==='undefined')throw new Error('BM indisponível');return BM.stlTris(p.w,p.l,p.t,p.tol,p.hollow)}
- if(!IMG_KINDS.has(kind))throw new Error(kind==='ldraw'?'Peça do catálogo: a geometria vem da biblioteca LDraw':'Esta peça não é gerada por parâmetros');
+ if(kind==='block')return block(p);
+ if(kind==='brick')return block(cleanParams('block',{gx:p.w,gy:p.l,hu:p.t==='b'?3:1,clr:Math.max(.05,p.tol),hollow:p.hollow}));
+ if(!IMG_KINDS.has(kind))throw new Error('Esta peça não é gerada por parâmetros');
  if(!px||!px.width)throw new Error('Imagem da peça ausente');
  const {width:nx,height:ny,data}=px,cell=p.w/(nx-1),L=new Float32Array(nx*ny);
  for(let k=0;k<nx*ny;k++)L[k]=(.299*data[4*k]+.587*data[4*k+1]+.114*data[4*k+2])/255;
@@ -235,12 +238,49 @@ function toTris(ps){const V=new Map(),W=new Map(),wc=1e-3,wk=(i,j,k)=>i+','+j+',
   for(let i=0;i<ring.length;i++){const a=ring[i],b=ring[(i+1)%ring.length],k=cross(sub(a,c),sub(b,c));if(dot(k,k)>1e-14)tri(T,c,a,b,n)}}
  return T}
 
+/* ---------- Bloco Paramétrico Customizado (Sistema de Encaixe Padrão 8mm) ----------
+   Entrada neutra, sem vínculo com código de peça: {gx, gy (pinos), hu (alturas de 3,2 mm), iface}.
+   Só as medidas funcionais de encaixe são padrão (passo 8 mm, pino Ø4,8 × 1,7 mm, altura 3,2 mm por unidade);
+   o resto é desenho próprio para manufatura aditiva:
+   - folga configurável no contorno (clr) e chanfro na base contra o "pé de elefante" (foot);
+   - teto da cavidade com chanfros de 45° (auto-suportável) e topo dos pinos chanfrado;
+   - retenção por nervuras próprias: "estrela" diagonal que toca os 4 pinos vizinhos em um ponto cada
+     (peças com 2+ fileiras) ou lâmina transversal entre dois pinos (peças de 1 fileira) — não há tubos. */
+const PITCH=8,STUD_R=2.4,STUD_H=1.7,UNIT=3.2;
+function convex(faces){const all=faces.flat(),c=[0,1,2].map(a=>all.reduce((s,v)=>s+v[a],0)/all.length);
+ return faces.map(v=>{const p=poly(v),fc=[0,1,2].map(a=>v.reduce((s,q)=>s+q[a],0)/v.length);return dot(p.n,sub(fc,c))<0?flipP(p):p})}
+// retângulos empilhados [z,x0,y0,x1,y1] → sólido convexo (caixas, chanfros, cortadores)
+function stackRect(L){const R=l=>[[l[1],l[2],l[0]],[l[3],l[2],l[0]],[l[3],l[4],l[0]],[l[1],l[4],l[0]]],F=[R(L[0]),R(L[L.length-1])];
+ for(let i=0;i+1<L.length;i++){const a=R(L[i]),b=R(L[i+1]);for(let k=0;k<4;k++)F.push([a[k],a[(k+1)%4],b[(k+1)%4],b[k]])}return convex(F)}
+// anéis empilhados [z,r] → cilindro/tronco convexo
+function stackRing(cx,cy,L,seg=32){const R=([z,r])=>[...Array(seg)].map((_,i)=>[cx+r*Math.cos(i/seg*2*Math.PI),cy+r*Math.sin(i/seg*2*Math.PI),z]),F=[R(L[0]),R(L[L.length-1])];
+ for(let i=0;i+1<L.length;i++){const a=R(L[i]),b=R(L[i+1]);for(let k=0;k<seg;k++)F.push([a[k],a[(k+1)%seg],b[(k+1)%seg],b[k]])}return convex(F)}
+// polígono convexo 2D extrudado ao longo de um eixo
+function prism(pts,axis,a0,a1){const M=axis==='x'?(u,v,a)=>[a,u,v]:axis==='y'?(u,v,a)=>[u,a,v]:(u,v,a)=>[u,v,a],n=pts.length,F=[pts.map(([u,v])=>M(u,v,a0)),pts.map(([u,v])=>M(u,v,a1))];
+ for(let i=0;i<n;i++){const [u1,v1]=pts[i],[u2,v2]=pts[(i+1)%n];F.push([M(u1,v1,a0),M(u2,v2,a0),M(u2,v2,a1),M(u1,v1,a1)])}return convex(F)}
+// cortador do chanfro de base: abaixo de "foot" o contorno recua 45°; acima, abre para fora (não toca nas laterais)
+const footCutter=(W,L,foot)=>stackRect([[0,foot,foot,W-foot,L-foot],[foot,0,0,W,L],[foot+40,-40,-40,W+40,L+40]]);
+const stud=(cx,cy,z)=>stackRing(cx,cy,[[z-.2,STUD_R],[z+STUD_H-.3,STUD_R],[z+STUD_H,STUD_R-.3]],28);
+// estrela de retenção no ponto entre 4 pinos: duas nervuras diagonais que terminam encostando em cada pino
+function star(px,py,z0,z1,clr,t=1){const reach=PITCH*Math.SQRT1_2-STUD_R-clr/2,P=[];
+ for(const [dx,dy] of [[1,1],[1,-1]]){const d=[dx*Math.SQRT1_2,dy*Math.SQRT1_2],e=[-d[1],d[0]];
+  P.push(prism([[px-d[0]*reach-e[0]*t/2,py-d[1]*reach-e[1]*t/2],[px+d[0]*reach-e[0]*t/2,py+d[1]*reach-e[1]*t/2],[px+d[0]*reach+e[0]*t/2,py+d[1]*reach+e[1]*t/2],[px-d[0]*reach+e[0]*t/2,py-d[1]*reach+e[1]*t/2]],'z',z0,z1))}
+ P.push(stackRing(px,py,[[z0,1.1],[z1,1.1]],16));return P}
+// lâmina entre dois pinos vizinhos (peças de 1 fileira): espessura = vão entre pinos menos a folga
+const blade=(x,y0,y1,z0,z1,clr,alongY)=>{const t=(PITCH-2*STUD_R-clr)/2;return alongY?stackRect([[z0,y0,x-t,y1,x+t],[z1,y0,x-t,y1,x+t]]):stackRect([[z0,x-t,y0,x+t,y1],[z1,x-t,y0,x+t,y1]])};
+// estrutura de retenção para uma cavidade W×L: lista de sólidos convexos (pinos de cima no padrão da grade, deslocados pela folga)
+function retention(gx,gy,clr,z0,z1,W,L,wall){const P=[],o=-clr;
+ if(gx>=2&&gy>=2){for(let i=1;i<gx;i++)for(let j=1;j<gy;j++)P.push(...star(i*PITCH+o,j*PITCH+o,z0,z1,clr))}
+ else if(gx>=2)for(let i=1;i<gx;i++)P.push(blade(i*PITCH+o,wall-.1,L-wall+.1,z0,z1,clr,false));
+ else if(gy>=2)for(let j=1;j<gy;j++)P.push(blade(j*PITCH+o,wall-.1,W-wall+.1,z0,z1,clr,true));
+ return P}
 /* ---------- peças de fábrica (acervo blinknbrick) ----------
-   Medidas de blocos de montar: passo 8 mm, placa 3,2 mm, tijolo 9,6 mm, pino Ø4,8 × 1,7 mm, parede 1,2 mm, tubo Ø6,51/4,8 mm.
+   Medidas funcionais do Sistema de Encaixe Padrão 8mm: passo 8 mm, placa 3,2 mm, tijolo 9,6 mm, pino Ø4,8 × 1,7 mm.
+   Estrutura interna própria (estrela/lâmina de retenção, chanfros) — ver block().
    tol = folga por lado no contorno (impressora FDM típica: 0,1 mm). */
 const P8=8,PL=3.2,HB=9.6,SD=4.8,SH=1.7,WALL=1.2,TOP=1;
 const studs=(xs,ys,z)=>{let u=null;for(const x of xs)for(const y of ys){const c=CSG.cylZ(x,y,z-.2,z+SH,SD/2,40);u=u?CSG.union(u,c):c}return u};
-// Telhado 2×2 com janela: rampa oca, cumeeira estreita atrás, borda baixa na frente, janela emoldurada na rampa e tubo por baixo
+// Telhado 2×2 com janela (desenho do usuário): rampa oca, cumeeira estreita atrás, borda baixa na frente, janela emoldurada na rampa e tubo por baixo
 function slopeWindow(p){const t=p.tol,D=2*P8-2*t,H=HB,rx=p.ridge,lip=p.lip,k=(H-lip)/(D-rx),s=Math.hypot(1,k),ang=Math.atan(k);
  const zs=x=>H-(x-rx)*k;
  const ch=Math.min(.8,rx/2),outer=[[0,0],[D,0],[D,lip],[rx,H],[ch,H],[0,H-ch]]; // chanfro na quina de trás
@@ -252,18 +292,19 @@ function slopeWindow(p){const t=p.tol,D=2*P8-2*t,H=HB,rx=p.ridge,lip=p.lip,k=(H-
  const xm=(rx+D)/2+p.shift,zm=zs(xm),L=Math.hypot(D-rx,H-lip),fw=Math.min(p.winw+2*p.frame,D-2*WALL-.6),fl=Math.min(p.winl+2*p.frame,L-2);
  const cut=(w,l,d0,d1)=>CSG.rotY(CSG.box(xm-l/2,(D-w)/2,zm-d1,xm+l/2,(D+w)/2,zm+d0),ang,xm,zm);
  body=CSG.sub(body,cut(fw,fl,3,p.depth));body=CSG.sub(body,cut(p.winw,p.winl,3,4));
- // tubo de encaixe central, do chão até encostar na rampa
- const tube=CSG.sub(CSG.cylZ(D/2,D/2,0,zi(D/2)+.3,6.51/2,48),CSG.cylZ(D/2,D/2,-1,zi(D/2)+1,SD/2,48));
- return CSG.union(body,CSG.inter(tube,CSG.prismXZ(outer,0,D)))}
+ // retenção própria (estrela diagonal) no lugar de um tubo, e chanfro de base contra o pé de elefante
+ body=CSG.inter(body,footCutter(D,D,.4));const clip=CSG.prismXZ(outer,0,D);
+ return star(D/2,D/2,0,zi(D/2)+.3,t).map(r=>CSG.inter(r,clip)).reduce((a,b)=>a.concat(b),body)}
 // placa oca (contorno w×l pinos) com pinos em cima e encaixe por baixo, canto em (x0,0)
 function plate(x0,w,l,t){const W=w*P8-2*t,L=l*P8-2*t;let b=CSG.box(x0,0,0,x0+W,L,PL);
  b=CSG.sub(b,CSG.box(x0+WALL,WALL,-1,x0+W-WALL,L-WALL,PL-TOP));
  const xs=[...Array(w)].map((_,i)=>x0+P8/2+i*P8-t),ys=[...Array(l)].map((_,j)=>P8/2+j*P8-t);
  b=CSG.union(b,studs(xs,ys,PL));
- if(w===2&&l===2)b=CSG.union(b,CSG.sub(CSG.cylZ(x0+W/2,L/2,0,PL-TOP+.2,6.51/2),CSG.cylZ(x0+W/2,L/2,-1,PL,SD/2)));
- else if(w===1&&l===2)b=CSG.union(b,CSG.sub(CSG.cylZ(x0+W/2,L/2,0,PL-TOP+.2,1.6),CSG.cylZ(x0+W/2,L/2,-1,PL,.8,24)));
- return b}
-// Placa com dobradiça 1×2 + 2×2, impressa já montada: pino da esquerda passa por dentro da articulação da direita
+ b=CSG.inter(b,CSG.move(footCutter(W,L,.4),x0,0,0));
+ // retenção própria: estrela (2×2) ou lâmina transversal (1×2), sem tubos
+ const R=w===2&&l===2?star(x0+W/2,L/2,0,PL-TOP+.2,t):w===1&&l===2?[blade(L/2,x0+WALL-.1,x0+W-WALL+.1,0,PL-TOP+.2,t,true)]:[];
+ return R.reduce((a,r)=>CSG.union(a,r),b)}
+// Placa com dobradiça 1×2 + 2×2, impressa já montada (desenho do usuário): pino da esquerda passa por dentro da articulação da direita
 function hingePlate(p){const t=p.tol,c=p.clear,L=2*P8-2*t,R=2.8,pin=1.4,ax=P8-2*t+4,gy=.4;
  const yA=[0,L*.3-gy/2],yB=[L*.3+gy/2,L*.7-gy/2],yC=[L*.7+gy/2,L];
  // lado esquerdo: placa 1×2 + braços + duas articulações externas unidas pelo pino
@@ -275,6 +316,25 @@ function hingePlate(p){const t=p.tol,c=p.clear,L=2*P8-2*t,R=2.8,pin=1.4,ax=P8-2*
  right=CSG.union(right,CSG.box(ax,yB[0],0,x2+.5,yB[1],PL));right=CSG.union(right,CSG.cylY(ax,R,yB[0],yB[1],R,48));
  right=CSG.sub(right,CSG.cylY(ax,R,yB[0]-1,yB[1]+1,pin+c,32));
  return left.concat(right)}
+function block(p){const {gx,gy,hu,clr,foot,hollow}=p,iface=p.iface==='slope45'&&gy>=2?'slope45':p.iface,W=gx*PITCH-2*clr,L=gy*PITCH-2*clr,H=hu*UNIT,wall=1.2,top=1,o=-clr;
+ const ceil=H-top,c2=Math.max(.2,Math.min(1.2,ceil/2,(Math.min(W,L)-2*wall)/2-.3)),out=[];
+ let body;
+ if(iface==='slope45'){ // rampa descendo para a frente (y=0); a última fileira fica plana e com pinos
+  const yb=(gy-1)*PITCH+o,zl=Math.max(UNIT/2,H-yb),k=(H-zl)/yb,off=top*Math.sqrt(1+k*k);
+  body=CSG.inter(prism([[0,0],[L,0],[L,H],[yb,H],[0,zl]],'x',0,W),footCutter(W,L,foot));
+  if(hollow){const yi=Math.max(wall+.2,yb-(off-top)/k),zi=y=>zl+k*y-off,inner=prism([[wall,-1],[L-wall,-1],[L-wall,ceil],[yi,ceil],[wall,Math.max(.6,zi(wall))]],'x',wall,W-wall);
+   body=CSG.sub(body,inner);const clip=prism([[wall,0],[L-wall,0],[L-wall,ceil+.3],[yi,ceil+.3],[wall,Math.max(.6,zi(wall))+.3]],'x',wall,W-wall);
+   for(const r of retention(gx,gy,clr,0,H,W,L,wall)){const q=CSG.inter(r,clip);if(q.length)out.push(q)}}
+  for(let i=0;i<gx;i++)out.push(stud((i+.5)*PITCH+o,(gy-.5)*PITCH+o,H))}
+ else{const lv=[[0,foot,foot,W-foot,L-foot],[foot,0,0,W,L]];
+  if(iface==='smooth')lv.push([H-.3,0,0,W,L],[H,.3,.3,W-.3,L-.3]);else lv.push([H,0,0,W,L]);
+  body=stackRect(lv);
+  if(hollow){body=CSG.sub(body,stackRect([[-1,wall,wall,W-wall,L-wall],[ceil-c2,wall,wall,W-wall,L-wall],[ceil,wall+c2,wall+c2,W-wall-c2,L-wall-c2]]));
+   out.push(...retention(gx,gy,clr,0,ceil+.3,W,L,wall))}
+  if(iface==='studs')for(let i=0;i<gx;i++)for(let j=0;j<gy;j++)out.push(stud((i+.5)*PITCH+o,(j+.5)*PITCH+o,H))}
+ // cada sólido é triangulado à parte: cascas fechadas que se tocam/encaixam (os fatiadores as unem)
+ return out.reduce((T,q)=>T.concat(toTris(q)),toTris(body))}
+
 /* ---------- utilidades ---------- */
 function bounds(T){const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(const t of T)for(const v of t)for(let a=0;a<3;a++){if(v[a]<lo[a])lo[a]=v[a];if(v[a]>hi[a])hi[a]=v[a]}return{lo,hi,size:hi.map((h,a)=>+(h-lo[a]).toFixed(2))}}
 function volume(T){let v=0;for(const [a,b,c] of T)v+=dot(a,cross(b,c));return v/6}
@@ -285,6 +345,6 @@ function openEdges(T){const m=new Map(),k=v=>v.map(x=>Math.round(x*1e4)).join(',
 // gramas aproximados em PLA (densidade 1,24 g/cm³) com preenchimento: paredes cheias + infill
 const grams=(T,infill=.2)=>{const cm3=Math.abs(volume(T))/1000;return Math.round(cm3*1.24*(.35+.65*infill)*10)/10};
 
-return{CSG,toTris,build,cleanParams,IMG_KINDS,extrudeMask,heightfield,cylinder,tube,plateMask,cartoonLayers,levelsOf,
+return{CSG,toTris,block,stackRect,footCutter,build,cleanParams,IMG_KINDS,extrudeMask,heightfield,cylinder,tube,plateMask,cartoonLayers,levelsOf,
  gray,blur,otsu,silhouette,cartoonize,kmeans,bounds,volume,openEdges,grams}})();
 if(typeof module!=='undefined')module.exports=MESH;else window.MESH=MESH;

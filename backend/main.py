@@ -11,7 +11,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 import agora
 
-VERSION = os.getenv("APP_VERSION", "0.4.0-alpha")
+VERSION = os.getenv("APP_VERSION", "0.5.0-alpha")
 JWT_SECRET = os.environ["JWT_SECRET"]
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").lower()
 ALLOWED_ORIGIN = os.getenv("ALLOWED_ORIGIN", "")
@@ -60,6 +60,12 @@ CREATE TABLE IF NOT EXISTS votes(
   user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY(project_id, user_id));
 CREATE INDEX IF NOT EXISTS votes_project ON votes(project_id);
+-- conteúdo gerado por usuários: moderação e Notice & Takedown (diretrizes de PI, item 5)
+ALTER TABLE published_projects ADD COLUMN IF NOT EXISTS is_public BOOLEAN GENERATED ALWAYS AS (visibility='public') STORED;
+ALTER TABLE published_projects ADD COLUMN IF NOT EXISTS moderation_status TEXT NOT NULL DEFAULT 'ok';
+ALTER TABLE published_projects ADD COLUMN IF NOT EXISTS dmca_takedown_flag BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE published_projects ADD COLUMN IF NOT EXISTS takedown_reason TEXT;
+ALTER TABLE published_projects ADD COLUMN IF NOT EXISTS takedown_at TIMESTAMPTZ;
 """
 
 
@@ -149,13 +155,13 @@ async def me(c=Depends(need("viewer"))):
     return dict(r)
 
 
-# ---------- Perfil e avatar Brick (minifigura LEGO voxel) ----------
+# ---------- Perfil e avatar Brick (personagem voxel de desenho próprio) ----------
 # Valores aceitos do avatar: o mesmo conjunto de frontend/assets/avatar.js. Qualquer outra coisa volta ao padrão.
-AV_SKINS = {"#f2cd37", "#f1c9a5", "#d9a066", "#a86b3c", "#6b4226"}
+AV_SKINS = {"#f1c9a5", "#d9a066", "#a86b3c", "#6b4226", "#9ad0c2"}
 AV_COLORS = {"#d01012", "#0055bf", "#f2cd37", "#237841", "#1b2a34", "#f2f3f2", "#9ba19d", "#6b3f1f", "#fe8a18"}
 AV_CHOICES = {"hat": {"none", "hair", "mohawk", "cap", "crown"}, "face": {"smile", "grin", "surprised", "smirk"},
               "acc": {"none", "glasses", "cape", "backpack"}, "anim": {"idle", "wave", "walk", "dance"}}
-AV_DEFAULT = {"skin": "#f2cd37", "torso": "#d01012", "legs": "#0055bf", "hatc": "#1b2a34",
+AV_DEFAULT = {"skin": "#f1c9a5", "torso": "#0055bf", "legs": "#1b2a34", "hatc": "#fe8a18",
               "hat": "none", "face": "smile", "acc": "none", "anim": "idle"}
 CTRL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f<>]")  # controle e < > (a quebra de linha da bio é mantida)
 URL_RE = re.compile(r"^https?://[^\s]+$")
@@ -388,7 +394,8 @@ def clean_project(p: dict) -> dict:
 
 FRIEND = ("EXISTS(SELECT 1 FROM friendships f WHERE f.status='accepted' AND "
           "((f.requester=$1 AND f.addressee=p.owner_id) OR (f.requester=p.owner_id AND f.addressee=$1)))")
-VISIBLE = f"(p.owner_id=$1 OR p.visibility='public' OR {FRIEND})"
+# item retirado (moderação ou notificação de terceiros) só continua visível para o próprio autor
+VISIBLE = f"(p.owner_id=$1 OR ((p.visibility='public' OR {FRIEND}) AND NOT p.dmca_takedown_flag AND p.moderation_status<>'removed'))"
 
 
 def pub_sql(cols: str = "") -> str:  # $1 = usuário que consulta; o autor aparece só pelo nome de exibição (nunca o e-mail)
@@ -480,6 +487,25 @@ async def video_token(room: str, c=Depends(need("builder"))):
     # sem certificado o projeto Agora está em modo de teste (só App ID): o SDK entra sem token
     token = agora.rtc_token(AGORA_APP_ID, AGORA_CERT, channel, uid, VIDEO_TTL) if AGORA_CERT else None
     return {"app_id": AGORA_APP_ID, "channel": channel, "uid": uid, "token": token, "ttl": VIDEO_TTL}
+
+
+# ---------- Notice & Takedown: o admin retira (ou devolve) conteúdo público na hora ----------
+class TakedownIn(BaseModel):
+    kind: str = Field(pattern="^(part|project)$")
+    id: int
+    reason: str = Field("", max_length=500)
+    restore: bool = False
+
+
+@api.post("/admin/takedown")
+async def takedown(b: TakedownIn, c=Depends(need("admin"))):
+    table = {"part": "parts", "project": "published_projects"}[b.kind]
+    r = await pool.execute(
+        f"UPDATE {table} SET dmca_takedown_flag=$2, moderation_status=$3, takedown_reason=$4, takedown_at=CASE WHEN $2 THEN now() END WHERE id=$1",
+        b.id, not b.restore, "ok" if b.restore else "removed", None if b.restore else (txt(b.reason, 500) or "Notificação de terceiros"))
+    if r.endswith(" 0"):
+        raise HTTPException(404, "Item não encontrado")
+    return {"ok": True, "removed": not b.restore}
 
 
 @api.get("/admin/users")

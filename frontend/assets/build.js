@@ -1,16 +1,18 @@
 'use strict';
-/* 🏗️ Montagem: composição interativa com as peças do catálogo (Rebrickable + geometria LDraw), organizadas por grupos.
+/* 🗺️ Planejamento Virtual (referência externa): composição interativa com as peças do catálogo de referência (Rebrickable),
+   organizadas por grupos. Cada peça é desenhada a partir do modelo neutro {gridX, gridY, heightUnits, interfaceType} como
+   Bloco Paramétrico Customizado; itens protegidos ou sem equivalente paramétrico aparecem como volume de referência translúcido.
    Arraste peças da paleta para a placa (ou clique numa peça e depois na placa), clique numa peça colocada para selecionar
    e arraste para mover; segure Espaço e mova o mouse para girar a vista; Delete/Backspace ou a lixeira apagam;
    R gira a peça; setas movem; Ctrl+Z desfaz. Desenho em canvas 2D (sem WebGL): ordem de pintura e sombreamento plano.
-   Exporta .ldr (LDraw/BrickLink Studio), lista CSV (importável no Rebrickable) e STL. */
+   Exporta a lista de peças (CSV, importável no Rebrickable) e STL só das Peças Compatíveis geradas pelo motor paramétrico. */
 const BUILD=(()=>{
 const G=32,P=8,C0=G*P/2,DEF_COLORS=[4,1,14,2,15,0,71,72,25,19,70,27,73,288,320,47];
 let W=null;
-function open(part,name){openWin(MODULES.find(m=>m.id==='build'));if(part&&W)W.arm(part,name)}
+function open(part,name,model){openWin(MODULES.find(m=>m.id==='build'));if(part&&W)W.arm(part,name,model)}
 
 function mod(el){
- el.innerHTML=`<div class="bld"><aside class="pal"><div class="bar" style="margin:0 0 4px"><input id="bq" placeholder="Buscar peça ou código…" class="no-tr" style="flex:1;min-width:0"></div>
+ el.classList.add('bldwrap');el.innerHTML=`<div class="area area-plan">🗺️ <b>Planejamento Virtual</b> · Referência externa (catálogo Rebrickable). Para imprimir, gere Peças Compatíveis no 🛠️ Estúdio Paramétrico.</div><div class="bld"><aside class="pal"><div class="bar" style="margin:0 0 4px"><input id="bq" placeholder="Buscar peça ou código…" class="no-tr" style="flex:1;min-width:0"></div>
    <label class="ck"><input type="checkbox" id="bmine"> Só meu repertório</label>
    <div id="bfam" class="fams" role="tablist" aria-label="Grupos de peças"></div><div id="bcats" class="cats"></div>
    <div id="bparts" class="cgrid pgrid2"><p class="hint">Carregando o catálogo…</p></div><button class="b g" id="bmore" hidden>Mais peças</button>${CAT.credit}</aside>
@@ -68,9 +70,9 @@ function mod(el){
   for(const t of idx){const it=src[t],i=O[t],N=it._n;let nx=N[i*3],ny=N[i*3+1],nz=N[i*3+2];if(nx*dx+ny*dy+nz*dz>0){nx=-nx;ny=-ny;nz=-nz} // dupla face
    const lit=Math.max(0,(nx*L[0]+ny*L[1]+nz*L[2])/Ll),code=it._m.col[i],cid=code===16?it.c:code,ghost=it===S.ghost;
    let hex=CAT.rgb(cid);if(it===S.sel)hex=mix(hex,'#3b82f6',.45);if(ghost&&it.bad)hex='#e74c3c';
-   const a=ghost?.55:CAT.isTrans(cid)?.6:1;g.fillStyle=fill(hex,lit,a);g.strokeStyle=a<1?'transparent':g.fillStyle;g.lineWidth=.7;
+   if(it._m.ref&&!ghost)hex=mix(hex,'#9aa5b1',.5);const a=ghost?.55:it._m.ref?.42:CAT.isTrans(cid)?.6:1;g.fillStyle=fill(hex,lit,a);g.strokeStyle=a<1?'transparent':g.fillStyle;g.lineWidth=.7;
    g.beginPath();g.moveTo(SX[t*6],SX[t*6+1]);g.lineTo(SX[t*6+2],SX[t*6+3]);g.lineTo(SX[t*6+4],SX[t*6+5]);g.closePath();g.fill();if(a===1)g.stroke()}
-  stat.textContent=`${S.items.length} peças${S.sel?` · selecionada: ${S.sel.n||S.sel.p}`:''}${S.armed?` · colocando: ${S.armed.n||S.armed.p} (Esc para parar)`:''}`;
+  stat.textContent=`${S.items.length} peças${S.sel?` · selecionada: ${S.sel.n||S.sel.p}${S.sel._m&&S.sel._m.ref?' (referência visual)':''}`:''}${S.armed?` · colocando: ${S.armed.n||S.armed.p} (Esc para parar)`:''}`;
   clearTimeout(S.st);S.st=setTimeout(save,800)}
  const mix=(a,b,t)=>{const x=parseInt(a.slice(1),16),y=parseInt(b.slice(1),16),f=s=>Math.round((x>>s&255)*(1-t)+(y>>s&255)*t);return'#'+((f(16)<<16)|(f(8)<<8)|f(0)).toString(16).padStart(6,'0')};
  // seleção: a peça mais à frente sob o ponteiro (teste ponto-no-triângulo na ordem de pintura, de trás para frente)
@@ -80,12 +82,13 @@ function mod(el){
    if(!((d1<0||d2<0||d3<0)&&(d1>0||d2>0||d3>0)))hit=it}return hit}
 
  /* ---------- edição ---------- */
- const snap=()=>S.items.map(({p,n,c,x,y,z,r})=>({p,n,c,x,y,z,r}));
+ const snap=()=>S.items.map(({p,n,c,x,y,z,r,m})=>({p,n,c,x,y,z,r,m}));
  const push=()=>{S.hist.push(JSON.stringify(snap()));if(S.hist.length>60)S.hist.shift()};
- async function withMesh(o){o._m=await CAT.mesh(o.p,o.n);return o}
- async function load(items){S.items=[];S.sel=null;const out=[];for(const d of items.slice(0,3000)){const it={...d,id:S.seq++};out.push(it)}
+ async function withMesh(o){if(!o.m){try{o.m=(await CAT.models([o.p]))[o.p]}catch{}}o._m=CAT.proxy(o.m);return o}
+ async function load(items){S.items=[];S.sel=null;const out=items.slice(0,3000).map(d=>({...d,id:S.seq++})),need=out.filter(it=>!it.m).map(it=>it.p);
+  if(need.length){try{const ms=await CAT.models(need);out.forEach(it=>{if(!it.m)it.m=ms[it.p]})}catch{}}
   await Promise.all(out.map(withMesh));S.items=out.map(bake);req()}
- function add(o){push();const it={p:o.p,n:o.n,c:o.c,x:o.x,y:o.y,z:o.z,r:o.r,id:S.seq++,_m:o._m};S.items.push(bake(it));S.sel=it;req();return it}
+ function add(o){push();const it={p:o.p,n:o.n,c:o.c,x:o.x,y:o.y,z:o.z,r:o.r,m:o.m,id:S.seq++,_m:o._m};S.items.push(bake(it));S.sel=it;req();return it}
  function del(it){if(!it)return;push();S.items=S.items.filter(x=>x!==it);if(S.sel===it)S.sel=null;restack();req()}
  // depois de apagar ou mover, as peças acima descem até apoiar (de baixo para cima)
  function restack(){const by=[...S.items].sort((a,b)=>a.z-b.z),done=[];for(const it of by){it.z=topAt(it.x,it.y,foot(it._m,it.r),it,done);done.push(it);bake(it)}}
@@ -96,7 +99,7 @@ function mod(el){
  function recolor(c){S.color=c;$$('[data-c]',$('#bsw',el)).forEach(b=>b.setAttribute('aria-checked',+b.dataset.c===c));$('#bcol',el).value=c;
   if(S.sel){push();S.sel.c=c}if(S.ghost)S.ghost.c=c;req()}
  // armar uma peça da paleta: o fantasma segue o ponteiro até o clique (ou o soltar do arrastar)
- async function arm(p,n){const o={p,n,c:S.color,r:0,x:0,y:0,z:0};S.armed=o;S.ghost=o;await withMesh(o);if(S.ghost!==o)return;if(S.last)placeAt(o,...S.last);else{o.x=G/2-2;o.y=G/2-2}req();cv.focus()}
+ async function arm(p,n,m){const o={p,n,m,c:S.color,r:0,x:0,y:0,z:0};S.armed=o;S.ghost=o;await withMesh(o);if(S.ghost!==o)return;if(S.last)placeAt(o,...S.last);else{o.x=G/2-2;o.y=G/2-2}req();cv.focus()}
  function disarm(){S.armed=null;S.ghost=null;req()}
 
  /* ---------- ponteiro, teclado, arrastar e soltar ---------- */
@@ -137,8 +140,9 @@ function mod(el){
  cv.addEventListener('blur',()=>{S.space=false;S.pm=null;vp.classList.remove('orbit')});
  // arrastar da paleta (HTML5): o fantasma aparece sob o ponteiro e a peça é colocada ao soltar
  let dragPart=null;
+ const modelOf=c=>{try{return JSON.parse(c.dataset.model)}catch{return null}};
  el.addEventListener('dragstart',e=>{const c=e.target.closest('[data-part]');if(!c)return;dragPart={p:c.dataset.part,n:c.dataset.name};e.dataTransfer.setData('text/plain',dragPart.p);e.dataTransfer.effectAllowed='copy';
-  const o={p:dragPart.p,n:dragPart.n,c:S.color,r:S.ghost?.r||0,x:0,y:0,z:0};dragPart.o=o;withMesh(o)});
+  const o={p:dragPart.p,n:dragPart.n,m:modelOf(c),c:S.color,r:S.ghost?.r||0,x:0,y:0,z:0};dragPart.o=o;withMesh(o)});
  cv.addEventListener('dragover',e=>{if(!dragPart)return;e.preventDefault();e.dataTransfer.dropEffect='copy';const o=dragPart.o;if(!o._m)return;
   if(S.ghost!==o){S.ghost=o;S.armed=null}const [px,py]=evp(e);S.last=[px,py];placeAt(o,px,py);req()});
  cv.addEventListener('dragleave',()=>{if(dragPart&&S.ghost===dragPart.o){S.ghost=S.armed;req()}});
@@ -153,12 +157,12 @@ function mod(el){
  async function parts(reset){if(reset){S.off=0;grid.innerHTML='<p class="hint">Carregando…</p>'}
   const qs=new URLSearchParams({limit:60,offset:S.off,q:S.q,mine:S.mine});if(S.fam!=null)qs.set('family',S.fam);if(S.cat!=null)qs.set('cat',S.cat);
   try{const rows=await api('/api/catalog/parts?'+qs);if(reset)grid.innerHTML='';
-   grid.insertAdjacentHTML('beforeend',rows.map(p=>`<button class="pc" draggable="true" data-part="${esc(p.part_num)}" data-name="${esc(p.name)}" title="${esc(p.name)} (#${esc(p.part_num)}) · arraste para a placa ou clique e depois clique na placa">${CAT.imgTag(p.img,p.name)}<span class="no-tr">${esc(p.name)}</span><small class="no-tr">#${esc(p.part_num)}${p.have?' · tenho '+p.have:''}</small></button>`).join('')||(reset?`<p class="hint">${S.mine?'Seu repertório está vazio neste grupo. Adicione peças pelo 📸 Importar por imagem ou pela 📋 lista.':'Nenhuma peça encontrada.'}</p>`:''));
+   grid.insertAdjacentHTML('beforeend',rows.map(p=>`<button class="pc${p.model&&!p.model.export3d?' refp':''}" draggable="true" data-part="${esc(p.part_num)}" data-name="${esc(p.name)}" data-model="${esc(JSON.stringify(p.model||null))}" title="${esc(p.name)} (#${esc(p.part_num)}) · arraste para a placa ou clique e depois clique na placa${p.model&&p.model.protected?' · '+esc(CAT.REF_MSG):''}">${CAT.imgTag(p.img,p.name)}<span class="no-tr">${esc(p.name)}</span><small class="no-tr">#${esc(p.part_num)}${p.have?' · tenho '+p.have:''}</small>${p.model&&!p.model.export3d?'<i class="rb" title="Só referência de planejamento: exportação 3D indisponível">🔒</i>':''}</button>`).join('')||(reset?`<p class="hint">${S.mine?'Seu repertório está vazio neste grupo. Adicione peças pelo 📸 Importar por imagem ou pela 📋 lista.':'Nenhuma peça encontrada.'}</p>`:''));
    S.off+=rows.length;more.hidden=rows.length<60}catch(x){grid.innerHTML=`<p>⚠ ${esc(x.message)}</p>`}}
  fams.onclick=e=>{const b=e.target.closest('[data-f]');if(!b)return;$$('[data-f]',fams).forEach(x=>x.setAttribute('aria-selected',x===b));S.fam=b.dataset.f===''?null:+b.dataset.f;S.cat=null;
   const f=groups.find(x=>x.id===S.fam);cats.innerHTML=f&&f.categories.length>1?f.categories.map(c=>`<button data-k="${c.id}" class="no-tr">${esc(c.name)} <span class="hint">${c.count}</span></button>`).join(''):'';parts(true)};
  cats.onclick=e=>{const b=e.target.closest('[data-k]');if(!b)return;const on=b.classList.toggle('on');$$('[data-k]',cats).forEach(x=>x!==b&&x.classList.remove('on'));S.cat=on?+b.dataset.k:null;parts(true)};
- grid.onclick=e=>{const c=e.target.closest('[data-part]');if(!c)return;$$('.pc.on',grid).forEach(x=>x.classList.remove('on'));c.classList.add('on');arm(c.dataset.part,c.dataset.name)};
+ grid.onclick=e=>{const c=e.target.closest('[data-part]');if(!c)return;$$('.pc.on',grid).forEach(x=>x.classList.remove('on'));c.classList.add('on');arm(c.dataset.part,c.dataset.name,modelOf(c))};
  more.onclick=()=>parts(false);
  let qt=0;$('#bq',el).oninput=e=>{clearTimeout(qt);qt=setTimeout(()=>{S.q=e.target.value.trim();parts(true)},300)};
  $('#bmine',el).onchange=e=>{S.mine=e.target.checked;parts(true)};
@@ -191,18 +195,13 @@ function mod(el){
    b.disabled=true;try{for(const r of rows)await api('/api/inventory',{method:'POST',body:JSON.stringify({part_num:r.p,color_id:r.c,qty:r.q})});toast('Peças adicionadas ao repertório.')}catch(x){toast(x.message)}finally{b.disabled=false}})}
  const fname=()=>P3.slug($('#bname',el).value);
  function exportCSV(){BM.download(new Blob(['Part,Color,Quantity\n'+bom().map(r=>`${r.p},${r.c},${r.q}`).join('\n')+'\n'],{type:'text/csv'}),fname()+'.csv','text/csv')}
- // LDraw: (x,y,z)ldraw → (x, z, −y)·0,4 mm aqui; a rotação em Z vira rotação em −Y lá
- function exportLDR(){const f=v=>+(+v).toFixed(3),lines=[`0 ${$('#bname',el).value}`,`0 Name: ${fname()}.ldr`,'0 Author: blinknbrick','0 !LICENSE Redistributable under CC BY 4.0 : see CAreadme.txt',''];
-  for(const it of S.items){const m=it._m,[fw,fl]=foot(m,it.r),cx=(it.x+fw/2)*P,cy=(it.y+fl/2)*P,[ca,sa]=[[1,0],[0,1],[-1,0],[0,-1]][it.r],o=m.off.map(v=>-v);
-   const wx=cx+ca*o[0]-sa*o[1],wy=cy+sa*o[0]+ca*o[1],wz=it.z+o[2];
-   // matriz em LDraw: Rz(θ) aqui = rotação em torno do eixo −Y lá: [[c,0,-s],[0,1,0],[s,0,c]]
-   lines.push(`1 ${it.c} ${f((wx-C0)/.4)} ${f(-wz/.4)} ${f((wy-C0)/.4)} ${ca} 0 ${-sa} 0 1 0 ${sa} 0 ${ca} ${it.p}.dat`)}
-  BM.download(new Blob([lines.join('\r\n')+'\r\n'],{type:'text/plain'}),fname()+'.ldr','text/plain')}
- function exportSTL(){const T=[];for(const it of S.items){const V=it._v;for(let i=0;i<V.length;i+=9)T.push([[V[i],V[i+1],V[i+2]],[V[i+3],V[i+4],V[i+5]],[V[i+6],V[i+7],V[i+8]]])}
-  if(!T.length)return toast('A placa está vazia.');BM.download(BM.stlBin(T),fname()+'.stl','model/stl')}
- function expDlg(){const m=P3.modal(`<h2>⬇️ Exportar montagem</h2><div class="bar"><button class="b g" data-e="ldr">🧱 LDraw (.ldr)</button><button class="b g" data-e="csv">📋 Lista CSV</button><button class="b g" data-e="stl">🖨️ STL (tudo junto)</button></div>
-  <p class="hint">O .ldr abre no LDView, LeoCAD e BrickLink Studio. A lista CSV pode ser importada no Rebrickable (Part, Color, Quantity). O STL junta todas as peças numa malha só, para visualizar ou imprimir em uma peça.</p>`);
-  m.el.addEventListener('click',e=>{const b=e.target.closest('[data-e]');if(!b)return;({ldr:exportLDR,csv:exportCSV,stl:exportSTL})[b.dataset.e]()})}
+ // STL só das Peças Compatíveis (motor paramétrico); volumes de referência ficam de fora
+ async function exportSTL(){const T=[],skip=S.items.filter(it=>it._m.ref).length;for(const it of S.items){if(it._m.ref)continue;const V=it._v;for(let i=0;i<V.length;i+=9)T.push([[V[i],V[i+1],V[i+2]],[V[i+3],V[i+4],V[i+5]],[V[i+6],V[i+7],V[i+8]]])}
+  if(!T.length)return toast(skip?'Só há peças de referência visual: exportação 3D indisponível.':'A placa está vazia.');
+  if(!await UGC.ok('exportar'))return;BM.download(BM.stlBin(T),fname()+'.stl','model/stl');if(skip)toast(`${skip} peça(s) de referência visual ficaram fora do STL.`)}
+ function expDlg(){const m=P3.modal(`<h2>⬇️ Exportar planejamento</h2><div class="bar"><button class="b g" data-e="csv">📋 Lista de peças (CSV)</button><button class="b g" data-e="stl">🖨️ STL das Peças Compatíveis</button></div>
+  <p class="hint">A lista CSV pode ser importada no Rebrickable (Part, Color, Quantity). O STL junta as Peças Compatíveis geradas pelo motor paramétrico próprio (folga, chanfros e nervuras para impressão 3D); itens de referência visual ficam de fora.</p>`);
+  m.el.addEventListener('click',e=>{const b=e.target.closest('[data-e]');if(!b)return;({csv:exportCSV,stl:exportSTL})[b.dataset.e]()})}
  $('.tbar',el).onclick=e=>{const b=e.target.closest('[data-b]');if(!b)return;
   ({rot:rotate,undo,del:()=>S.sel?del(S.sel):toast('Selecione uma peça primeiro.'),save:saveServer,open:openDlg,bom:bomDlg,exp:expDlg,
    clear:()=>{if(S.items.length&&confirm('Tirar todas as peças da placa?')){push();S.items=[];S.sel=null;req()}}})[b.dataset.b]()};
@@ -211,5 +210,5 @@ function mod(el){
  W={arm};el.__close=()=>{ro.disconnect();if(W&&W.arm===arm)W=null};
  const d=LS.get('build.draft',null);if(d&&Array.isArray(d.items)){$('#bname',el).value=d.name||'Minha montagem';S.bid=d.bid||null;load(d.items)}
  loadGroups();req()}
-(window.EXTRA_MODULES=window.EXTRA_MODULES||[]).push({id:'build',icon:'🏗️',title:'Montagem',color:'#d35400',w:980,h:660,render:mod});
+(window.EXTRA_MODULES=window.EXTRA_MODULES||[]).push({id:'build',icon:'🗺️',title:'Planejamento Virtual',color:'#d35400',w:980,h:660,render:mod});
 return{open}})();

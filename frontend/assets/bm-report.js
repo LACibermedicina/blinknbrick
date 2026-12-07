@@ -71,11 +71,11 @@ function report(p,o={}){
  ${head('cube','Lista de peças','#1f6fe5')}
  ${pt.map(x=>`<div class="row">${partSvg(x)}<div class="nm"><b>${partName(x.key)}</b><small>${Object.keys(x.cols).sort((a,b)=>x.cols[b]-x.cols[a]).map(c=>`<span class="sw"><u style="background:${COL[c][1]}"></u>${esc(COL[c][0])} ×${x.cols[c]}</span>`).join('')}</small></div><span class="qty">×${x.n}</span>${x.cat?`<span class="ok">${ic('check','#127a3e',14)} Acervo</span>`:`<span class="pr2">${ic('printer','#b35400',14)} Imprimir</span>`}</div>`).join('')}
  ${head('printer','Impressão 3D','#8e44ad')}
- ${cust.length?`<div class="note pr"><b>${cust.length} tipo(s) fora do acervo LEGO:</b> ${cust.map(x=>`${partName(x.key)} (×${x.n})`).join(', ')}.<br>No BrickMaster, aba <b>Técnico → Baixar peças em STL</b> gera um .stl por tipo. Valide no fatiador e teste o encaixe: a folga ideal depende da sua impressora.</div>`:
-  `<div class="note">${ic('trophy','#1f6fe5',18)} Todas as peças deste projeto existem no acervo LEGO: não é preciso imprimir nada. Mesmo assim, o BrickMaster pode gerar os STL de qualquer peça.</div>`}
+ ${cust.length?`<div class="note pr"><b>${cust.length} tipo(s) de peça customizada:</b> ${cust.map(x=>`${partName(x.key)} (×${x.n})`).join(', ')}.<br>No BrickMaster, aba <b>Técnico → Baixar peças em STL</b> gera um .stl por tipo. Valide no fatiador e teste o encaixe: a folga ideal depende da sua impressora.</div>`:
+  `<div class="note">${ic('trophy','#1f6fe5',18)} Todas as peças deste projeto são do acervo padrão. O BrickMaster pode gerar o STL de qualquer uma como Bloco Paramétrico Customizado.</div>`}
  ${shots.length?`${head('steps','Passo a passo','#1fb25a')}${o.stride>1?`<p class="note" style="margin:0 0 10px">Projeto grande: uma imagem a cada ${o.stride} passos. Todas as instruções estão no Manual.</p>`:''}
  <div class="sg">${shots.map(s=>{const b=bs[s.i];return`<div class="stp"><div class="h"><span class="n" style="background:${PAL[s.i%5]}">${s.i+1}</span>Passo ${s.i+1} de ${N}</div><img alt="Passo ${s.i+1}" src="${s.src}"><p>${text(b,s.i)}</p><div class="pc"><span class="sw"><u style="background:${COL[b.c][1]}"></u>${esc(COL[b.c][0])}</span> ${partName(b.t+Math.min(b.w,b.l)+'x'+Math.max(b.w,b.l))}</div></div>`}).join('')}</div>`:''}
  <div class="end">${ic('trophy','#fff',34)}<b>Parabéns, mestre construtor!</b>Que tal inventar o próximo projeto?</div>
- <div class="ft">Gerado pelo blinknbrick. LEGO® é marca do LEGO Group, que não patrocina nem está afiliado a este app; peças impressas são aproximações.</div></div>`}
+ <div class="ft">Gerado pelo blinknbrick, ferramenta independente de engenharia paramétrica para blocos compatíveis com o Sistema de Encaixe Padrão 8mm, sem afiliação a fabricantes de brinquedos. Marcas citadas pertencem aos seus titulares.</div></div>`}
 BM.report=report;
 })();
