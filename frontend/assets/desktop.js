@@ -45,7 +45,7 @@ function render(){const its=items(),pos=LS.get('pos',{});let dirty=false;
 function layout(){[...layer.children].forEach(el=>{const [x,y]=clamp(el.offsetLeft,el.offsetTop);el.style.left=x+'px';el.style.top=y+'px'})}
 function select(k){selKey=k;[...layer.children].forEach(el=>el.classList.toggle('sel',el.dataset.k===k))}
 function flash(k){const el=elOf(k);if(el){select(k);el.classList.add('new');setTimeout(()=>el.classList.remove('new'),1200)}}
-function changed(){render();brickSend({t:'refresh'},false)}
+function changed(fromSync){render();brickSend({t:'refresh'},false);fromSync||window.SYNC&&SYNC.soon()}
 
 /* ---------- arrastar / clique / segurar ---------- */
 let press=null,lastTap={k:null,t:0};

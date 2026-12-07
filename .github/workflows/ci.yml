@@ -1,0 +1,38 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: blink
+          POSTGRES_PASSWORD: blink
+          POSTGRES_DB: blinknbrick
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U blink -d blinknbrick"
+          --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://blink:blink@localhost:5432/blinknbrick
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r backend/requirements-dev.txt
+      - name: API (pytest)
+        run: cd backend && python -m pytest -q tests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Front (sintaxe e testes)
+        run: |
+          for f in frontend/assets/*.js; do node --check "$f"; done
+          node --test tests/*.test.js
+      - name: Scripts shell
+        run: bash -n scripts/*.sh

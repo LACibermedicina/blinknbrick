@@ -1,0 +1,10 @@
+# segredos e dados gerados na VPS
+.env
+runtime/
+# bibliotecas baixadas por scripts/vendor.sh
+frontend/vendor/
+# sistema e ferramentas
+.DS_Store
+__pycache__/
+.pytest_cache/
+node_modules/

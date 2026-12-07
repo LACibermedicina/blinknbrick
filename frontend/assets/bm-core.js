@@ -1,8 +1,10 @@
 'use strict';
 /* Núcleo compartilhado do BrickMaster: usado pelo desktop (index.html) e pela janela BrickMaster (apps/brickmaster.html).
-   Guarda os projetos em localStorage['bm'] e define o formato de arquivo .BnBrick. */
+   Guarda os projetos em localStorage['bm'] e define o formato de arquivo .BnBrick.
+   Cada projeto leva `upd` (última alteração, ms) e cada exclusão deixa uma lápide em localStorage['bm.del'] ({id: ms}):
+   é o que a sincronização com a nuvem (sync.js) usa para juntar as alterações de vários aparelhos. */
 const BM=(()=>{
-const KEY='bm',MAGIC='BnBrick',EXT='.bnbrick',MAXFILE=2e6,MAXBRICKS=1500;
+const KEY='bm',DEL='bm.del',MAGIC='BnBrick',EXT='.bnbrick',MAXFILE=2e6,MAXBRICKS=1500;
 const COL=[['Vermelho','#d01012'],['Azul','#0055bf'],['Amarelo','#f2cd37'],['Verde','#237841'],['Preto','#1b2a34'],['Branco','#f2f3f2'],['Cinza','#9ba19d'],['Marrom','#6b3f1f'],['Laranja','#fe8a18']];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
@@ -13,9 +15,10 @@ const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 const list=()=>{try{const a=JSON.parse(localStorage.getItem(KEY)||'[]');return Array.isArray(a)?a:[]}catch{return[]}};
 const write=a=>{try{localStorage.setItem(KEY,JSON.stringify(a));return true}catch{return false}};
 const get=id=>list().find(p=>p.id==id);
-function add(p,meta={}){const a=list();p={...p,id:uid(),...(meta.imp?{imp:true,from:meta.from||''}:{})};a.push(p);return write(a)?p:null}
-function rename(id,name){const a=list(),p=a.find(x=>x.id==id);if(!p)return false;p.name=cleanName(name)||p.name;return write(a)}
-function remove(id){return write(list().filter(p=>p.id!=id))}
+function add(p,meta={}){const a=list();p={...p,id:uid(),upd:Date.now(),...(meta.imp?{imp:true,from:meta.from||''}:{})};a.push(p);return write(a)?p:null}
+function rename(id,name){const a=list(),p=a.find(x=>x.id==id);if(!p)return false;p.name=cleanName(name)||p.name;p.upd=Date.now();return write(a)}
+function tombs(){try{const d=JSON.parse(localStorage.getItem(DEL)||'{}');return d&&typeof d==='object'&&!Array.isArray(d)?d:{}}catch{return{}}}
+function remove(id){const d=tombs();d[id]=Date.now();try{localStorage.setItem(DEL,JSON.stringify(d))}catch{}return write(list().filter(p=>p.id!=id))}
 
 /* ---------- formato .BnBrick (JSON com cabeçalho) ---------- */
 const cleanName=s=>String(s??'').replace(/[\u0000-\u001f\u007f<>]/g,'').trim().slice(0,40);
@@ -161,4 +164,4 @@ function iso(p,o={}){const bs=(p&&p.bricks||[]).slice(0,600).map(b=>({...b,h:b.t
 const HELP=`<h2>❓ Como usar o BrickMaster</h2><ol><li><b>Desktop</b>: os ícones <b>Novo projeto</b>, <b>Importar</b>, <b>Como usar</b> e <b>Fontes</b> ficam no fundo, junto com cada projeto criado (com a etiqueta <i>Projeto</i>). Arraste para organizar.</li><li><b>Abrir</b>: dê <b>duplo clique</b> (ou toque) no ícone de um projeto, ou clique em <b>BrickMaster</b> no dock.</li><li><b>Menu do projeto</b>: clique com o <b>botão direito</b> (ou segure sem mover) para <b>Abrir</b>, <b>Editar nome</b>, <b>Enviar para amigo</b>, <b>Baixar (.BnBrick)</b> ou <b>Eliminar</b>.</li><li><b>Importar</b>: escolha um arquivo <b>.BnBrick</b> (ou arraste-o para o desktop). Ele entra como um novo projeto com a etiqueta <i>Importado</i>.</li><li><b>Com o projeto aberto</b> aparecem as ferramentas de edição: <b>🪜 Passos</b> (toque num passo para vê-lo encaixar; ▲ ▼ 🗑 reordenam/apagam), <b>🧩 Peças</b> (acervo ou medidas novas; fora do acervo fica <span class="badge">laranja</span>), <b>🛠️ Peça custom</b> (tolerância/oca e <b>Gerar STL</b>), <b>📐 Técnico</b>, <b>🕸️ Grafo</b> (ilustra quais passos dependem de quais; só leitura), <b>🎬 Animação 3D</b> e <b>📘 Manual</b>.</li><li>Arraste no 3D para girar e use a roda para zoom.</li></ol>`;
 const SRC=`<h2>📚 Bibliografia e fontes</h2><ul><li><b>LDraw.org – Official Part Library / LDraw Specs</b>: 1 LDU = 0,4 mm; passo de pino 20 LDU (8 mm); tijolo 24 LDU (9,6 mm); placa 8 LDU (3,2 mm).</li><li><b>Dimensões do pino</b>: Ø4,8 mm × 1,7 mm de altura (documentação de comunidade LDraw/Rebrickable).</li><li><b>Rebrickable e BrickLink</b>: catálogos de peças e cores (referência para expandir o acervo via API/CSV).</li><li><b>Formato STL ASCII</b>: especificação 3D Systems (facet normal / outer loop / vertex).</li><li><b>Impressão FDM</b>: folga típica de 0,1–0,2 mm por lado para encaixe por fricção; calibre no seu equipamento.</li><li><b>three.js r128</b>: renderização 3D.</li></ul><p style="color:var(--mut)">Este app funciona offline com um acervo embutido de 14 peças básicas; peças impressas são aproximações (sem tubos internos) e não são licenciadas LEGO®. LEGO® é marca do LEGO Group.</p>`;
 
-return{graphView,graphModel,parts,partKey,keyDims,partName,fileSafe,CAT,stlTris,stlAscii,stlBin,stlZip,zip,iso,COL,B,esc,int,uid,list,get,add,rename,remove,gen,create,clean,serialize,parse,download,exportProject,importFile,pickFile,fileName,cleanName,EXT,HELP,SRC}})();
+return{tombs,write,graphView,graphModel,parts,partKey,keyDims,partName,fileSafe,CAT,stlTris,stlAscii,stlBin,stlZip,zip,iso,COL,B,esc,int,uid,list,get,add,rename,remove,gen,create,clean,serialize,parse,download,exportProject,importFile,pickFile,fileName,cleanName,EXT,HELP,SRC}})();

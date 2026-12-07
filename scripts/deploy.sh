@@ -10,6 +10,7 @@ git reset --hard "${1:-origin/main}"          # a VPS já tem a chave SSH do Git
 export APP_VERSION="$(cat VERSION)"
 
 mkdir -p runtime/certbot-www runtime/letsencrypt runtime/nginx
+bash scripts/vendor.sh                       # three.js e SDK da Agora servidos localmente
 if [ -f "runtime/letsencrypt/live/${DOMAIN}/fullchain.pem" ]; then MODE=https; else MODE=http; fi
 sed "s/__DOMAIN__/${DOMAIN}/g" "nginx/site-${MODE}.conf" > runtime/nginx/default.conf
 

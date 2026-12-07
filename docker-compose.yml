@@ -27,7 +27,9 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       ALLOWED_ORIGIN: ${ALLOWED_ORIGIN:-}
-      APP_VERSION: ${APP_VERSION:-0.1.0-alpha}
+      APP_VERSION: ${APP_VERSION:-0.2.0-alpha}
+      AGORA_APP_ID: ${AGORA_APP_ID:-}
+      AGORA_APP_CERTIFICATE: ${AGORA_APP_CERTIFICATE:-}
     depends_on:
       db: { condition: service_healthy }
     expose: ["8000"]

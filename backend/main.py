@@ -1,4 +1,4 @@
-"""blinknbrick API — auth (RBAC), dados do usuário (LGPD) e relay WebSocket (chat + sinalização WebRTC)."""
+"""blinknbrick API — auth (RBAC), dados do usuário (LGPD), relay WebSocket do chat e tokens de vídeo (Agora.io)."""
 import asyncio, datetime as dt, json, os, re
 from typing import Annotated
 from contextlib import asynccontextmanager
@@ -9,10 +9,16 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, EmailStr, Field
 
-VERSION = os.getenv("APP_VERSION", "0.1.0-alpha")
+import agora
+
+VERSION = os.getenv("APP_VERSION", "0.2.0-alpha")
 JWT_SECRET = os.environ["JWT_SECRET"]
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").lower()
 ALLOWED_ORIGIN = os.getenv("ALLOWED_ORIGIN", "")
+AGORA_APP_ID = os.getenv("AGORA_APP_ID", "").strip()
+AGORA_CERT = os.getenv("AGORA_APP_CERTIFICATE", "").strip()
+VIDEO_TTL = 3600        # validade do token de vídeo (s); o front renova antes de expirar
+ROOM_RE = re.compile(r"^[A-Za-z0-9-]{1,40}$")
 RANK = {"viewer": 1, "builder": 2, "admin": 3}
 MAX_FRIENDSHIPS = 100   # por usuário (pedidos + amigos), contra spam
 MAX_INBOX = 30          # projetos pendentes por destinatário
@@ -458,6 +464,19 @@ async def unpublish(pid: int, c=Depends(need("builder"))):
     await pool.execute("DELETE FROM published_projects WHERE id=$1 AND owner_id=$2", pid, int(c["sub"]))
 
 
+# ---------- Vídeo em grupo (Agora.io): o servidor só emite o token; mídia vai direto entre navegador e Agora ----------
+@api.get("/video/token")
+async def video_token(room: str, c=Depends(need("builder"))):
+    if not ROOM_RE.match(room):
+        raise HTTPException(400, "Sala inválida: use letras, números e hífen (até 40)")
+    if not agora.valid_id(AGORA_APP_ID):
+        raise HTTPException(503, "Vídeo não configurado no servidor (AGORA_APP_ID)")
+    uid, channel = int(c["sub"]), "bnb-" + room
+    # sem certificado o projeto Agora está em modo de teste (só App ID): o SDK entra sem token
+    token = agora.rtc_token(AGORA_APP_ID, AGORA_CERT, channel, uid, VIDEO_TTL) if AGORA_CERT else None
+    return {"app_id": AGORA_APP_ID, "channel": channel, "uid": uid, "token": token, "ttl": VIDEO_TTL}
+
+
 @api.get("/admin/users")
 async def users(_=Depends(need("admin"))):
     return [dict(r) for r in await pool.fetch("SELECT id,email,role,created_at FROM users ORDER BY id")]
@@ -472,13 +491,13 @@ async def set_role(uid: int, role: str = Body(..., embed=True), _=Depends(need("
 
 app.include_router(api)
 
-# ---------- WebSocket: chat + sinalização WebRTC (nada é gravado — minimização LGPD) ----------
+# ---------- WebSocket: chat e presença no vídeo (nada é gravado — minimização LGPD) ----------
 rooms: dict[str, set[WebSocket]] = {}
 
 
 @app.websocket("/ws/{room}")
 async def ws(sock: WebSocket, room: str):
-    if (ALLOWED_ORIGIN and sock.headers.get("origin") != ALLOWED_ORIGIN) or len(room) > 40 or not room.replace("-", "").isalnum():
+    if (ALLOWED_ORIGIN and sock.headers.get("origin") != ALLOWED_ORIGIN) or not ROOM_RE.match(room):
         return await sock.close(4400)
     await sock.accept()
     try:  # o token vem na 1ª mensagem (não na URL, para não cair em logs)
@@ -498,9 +517,13 @@ async def ws(sock: WebSocket, room: str):
                 m = json.loads(raw)
             except ValueError:
                 continue
+            if not isinstance(m, dict):
+                continue
             if m.get("t") == "chat":
                 m = {"t": "chat", "m": str(m.get("m", ""))[:500]}
-            elif m.get("t") != "rtc":
+            elif m.get("t") == "vid":  # "estou no vídeo": liga o uid da Agora ao nome de exibição (uid é sempre o do token)
+                m = {"t": "vid", "uid": int(c["sub"]), "on": bool(m.get("on"))}
+            else:
                 continue
             m["from"] = name
             out = json.dumps(m)

@@ -35,10 +35,11 @@ function openWin(m){let w=$(`.win[data-id="${m.id}"]`);if(w){w.classList.remove(
  w.innerHTML=`<header><span class="tl"><b class="x" title="Fechar"></b><b class="mn" title="Minimizar"></b><b class="mx" title="Maximizar"></b></span><h2>${m.icon} ${m.title}</h2></header><div class="body ${m.flush?'flush':''}"></div>`;
  $('#desk').append(w);drag($('header',w),w);m.render($('.body',w));raise(w);applyLang(w);dockState();
  w.addEventListener('pointerdown',()=>raise(w));
- w.querySelector('.tl').onclick=e=>{const c=e.target.className;if(c==='x'){w.remove();focused=null;dockState()}if(c==='mn')w.classList.toggle('min');if(c==='mx')w.classList.toggle('max')}}
+ w.querySelector('.tl').onclick=e=>{const c=e.target.className;if(c==='x')closeWin(w);if(c==='mn')w.classList.toggle('min');if(c==='mx')w.classList.toggle('max')}}
 function dockState(){$$('#dock .ic3d').forEach(b=>b.classList.toggle('open',!!$(`.win[data-id="${b.dataset.id}"]`)))}
 // fechar com duplo clique fora (no fundo do desktop) a janela em foco
-$('#desk').addEventListener('dblclick',e=>{if(e.target.id==='desk'&&focused&&focused.isConnected){focused.remove();focused=null;dockState()}});
+function closeWin(w){try{$('.body',w).__close?.()}catch{}w.remove();if(focused===w)focused=null;dockState()}
+$('#desk').addEventListener('dblclick',e=>{if(e.target.id==='desk'&&focused&&focused.isConnected)closeWin(focused)});
 
 /* ---------- Módulos ---------- */
 function brickMod(el){el.innerHTML='<iframe src="apps/brickmaster.html" title="BrickMaster" allow="clipboard-write"></iframe>'}
@@ -67,30 +68,60 @@ function agendaMod(el){const now=new Date(),st={y:now.getFullYear(),m:now.getMon
  el.onclick=e=>{const t=e.target.closest('[data-s],[data-d],[data-x],[data-a]');if(!t)return;
   if(t.dataset.s){st.m+=+t.dataset.s;if(st.m<0){st.m=11;st.y--}if(st.m>11){st.m=0;st.y++}}
   if(t.dataset.d){sel=t.dataset.d;st.y=+sel.slice(0,4);st.m=+sel.slice(5,7)-1}
-  if(t.dataset.x)LS.set('agenda',notes().filter(x=>x.id!=t.dataset.x));
-  if(t.dataset.a){const tx=$('#nt',el).value.trim();if(tx){const ex=$('#nd',el).value.split(',').map(s=>s.trim()).filter(s=>/^\d{4}-\d{2}-\d{2}$/.test(s));LS.set('agenda',[...notes(),{id:Date.now(),t:tx.slice(0,500),days:[...new Set([sel,...ex])]}])}}
-  draw();applyLang(el)};draw()}
+  if(t.dataset.x){LS.set('agenda',notes().filter(x=>x.id!=t.dataset.x));LS.set('agenda.del',{...LS.get('agenda.del',{}),[t.dataset.x]:Date.now()});window.SYNC&&SYNC.soon()}
+  if(t.dataset.a){const tx=$('#nt',el).value.trim();if(tx){const ex=$('#nd',el).value.split(',').map(s=>s.trim()).filter(s=>/^\d{4}-\d{2}-\d{2}$/.test(s));LS.set('agenda',[...notes(),{id:Date.now(),t:tx.slice(0,500),days:[...new Set([sel,...ex])],upd:Date.now()}]);window.SYNC&&SYNC.soon()}}
+  draw();applyLang(el)};draw();
+ const re=()=>{if(!el.isConnected)return removeEventListener('bnb:data',re);if(!el.contains(document.activeElement)){draw();applyLang(el)}};addEventListener('bnb:data',re)}
 
+/* ---------- Chat (WebSocket) e vídeo em grupo (Agora.io) ----------
+   O SDK da Agora é servido pelo próprio site (frontend/vendor, ver scripts/vendor.sh) e só carrega quando alguém entra no vídeo.
+   A API só emite o token; áudio e vídeo vão direto entre o navegador e a Agora. Nada é gravado. */
+const AGORA_SDK='vendor/agora/AgoraRTC_N-production.js';let agoraP=null;
+const loadAgora=()=>agoraP||(agoraP=new Promise((ok,no)=>{if(window.AgoraRTC)return ok(window.AgoraRTC);const s=document.createElement('script');s.src=AGORA_SDK;
+ s.onload=()=>window.AgoraRTC?ok(window.AgoraRTC):no(new Error('SDK de vídeo inválido'));s.onerror=()=>{agoraP=null;s.remove();no(new Error('SDK de vídeo não instalado no servidor (rode scripts/vendor.sh).'))};document.head.append(s)}));
 let ws=null;
-function chatMod(el){el.innerHTML=`<div class="bar"><input id="rm" value="geral" size="10" class="no-tr"><button class="b" id="cj">Entrar</button><button class="b" id="cv">📹 Vídeo</button><button class="b" id="cc">📞 Chamar</button></div>
- <div class="vids"><video id="lv" autoplay muted playsinline></video><video id="rv" autoplay playsinline></video></div><div id="log" class="log no-tr"></div>
- <div class="bar"><input id="ci" placeholder="Mensagem…" style="flex:1"><button class="b" id="cs">Enviar</button></div>
- <p class="hint">Vídeo usa servidor STUN público (v0.1); TURN próprio chega na v0.2. Mensagens não são gravadas.</p>`;
- const log=$('#log',el),say=(n,m)=>{const d=document.createElement('div');d.textContent=(n?n+': ':'')+m;log.append(d);log.scrollTop=1e9};let pc=null,local=null;
+function chatMod(el){el.innerHTML=`<div class="bar"><input id="rm" value="geral" size="10" maxlength="40" class="no-tr" aria-label="Sala" title="Sala: letras, números e hífen"><button class="b" id="cj">Entrar</button><button class="b" id="cv">📹 Entrar no vídeo</button><button class="b g" id="cmic" hidden title="Ligar/desligar microfone">🎤</button><button class="b g" id="ccam" hidden title="Ligar/desligar câmera">📷</button></div>
+ <div id="vg" class="vids no-tr" hidden></div><div id="log" class="log no-tr"></div>
+ <div class="bar"><input id="ci" placeholder="Mensagem…" style="flex:1" maxlength="500"><button class="b" id="cs">Enviar</button></div>
+ <p class="hint">Vídeo em grupo pela Agora.io: todos na mesma sala se veem. Nada é gravado, nem o vídeo nem as mensagens.</p>`;
+ const log=$('#log',el),vg=$('#vg',el),say=(n,m)=>{const d=document.createElement('div');d.textContent=(n?n+': ':'')+m;log.append(d);log.scrollTop=1e9};
  const send=o=>ws&&ws.readyState===1&&ws.send(JSON.stringify(o));
- async function media(){if(pc)return;local=await navigator.mediaDevices.getUserMedia({video:true,audio:true});$('#lv',el).srcObject=local;
-  pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});local.getTracks().forEach(t=>pc.addTrack(t,local));
-  pc.ontrack=e=>$('#rv',el).srcObject=e.streams[0];pc.onicecandidate=e=>e.candidate&&send({t:'rtc',c:e.candidate})}
- async function onRtc(m){try{await media();if(m.o){await pc.setRemoteDescription(m.o);const a=await pc.createAnswer();await pc.setLocalDescription(a);send({t:'rtc',a})}
-  else if(m.a)await pc.setRemoteDescription(m.a);else if(m.c)await pc.addIceCandidate(m.c)}catch(e){say('','⚠ vídeo: '+e.message)}}
- $('#cj',el).onclick=()=>{const tk=LS.get('token');if(!tk)return say('','Entre na sua conta primeiro (🔐).');ws&&ws.close();
-  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/'+encodeURIComponent($('#rm',el).value.trim()||'geral'));
-  ws.onopen=()=>{ws.send(JSON.stringify({token:tk}));say('','✅ conectado à sala')};ws.onclose=()=>say('','desconectado');
-  ws.onmessage=e=>{const m=JSON.parse(e.data);m.t==='chat'?say(m.from,m.m):onRtc(m)}};
- const sendChat=()=>{const i=$('#ci',el);if(i.value.trim()){send({t:'chat',m:i.value});say('eu',i.value);i.value=''}};
+ const room=()=>{const i=$('#rm',el),r=i.value.trim().replace(/[^A-Za-z0-9-]/g,'').slice(0,40)||'geral';i.value=r;return r};
+ let V=null;const names={};
+ const label=u=>u===V?.uid?'eu':names[u]||'Construtor #'+u;
+ const tile=u=>{let t=vg.querySelector(`[data-u="${u}"]`);if(!t){t=document.createElement('div');t.className='vt';t.dataset.u=u;t.innerHTML='<div class="vv"></div><span></span>';vg.append(t)}
+  t.querySelector('span').textContent=label(u);return t};
+ const btns=()=>{$('#cv',el).textContent=V?'⏹ Sair do vídeo':'📹 Entrar no vídeo';const [mic,cam]=V?V.tracks:[];
+  $('#cmic',el).hidden=!mic;$('#ccam',el).hidden=!cam;if(mic)$('#cmic',el).textContent=mic.muted?'🔇':'🎤';if(cam)$('#ccam',el).textContent=cam.enabled?'📷':'🚫';vg.hidden=!V};
+ function connect(){const tk=LS.get('token');if(!tk){say('','Entre na sua conta primeiro (🔐).');return false}const r=room();
+  if(ws&&ws.readyState<2&&ws.room===r)return true;if(ws){ws.onclose=null;ws.close()}
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/'+encodeURIComponent(r));ws.room=r;
+  ws.onopen=()=>{ws.send(JSON.stringify({token:tk}));say('','✅ conectado à sala '+r);V&&send({t:'vid',on:true})};ws.onclose=()=>say('','desconectado');
+  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}
+   if(m.t==='chat')return say(m.from,m.m);
+   if(m.t==='vid'){const known=m.uid in names;names[m.uid]=m.from;const t=vg.querySelector(`[data-u="${m.uid}"]`);t&&(t.querySelector('span').textContent=label(m.uid));
+    if(m.on&&!known&&V)send({t:'vid',on:true}) /* quem chegou ainda não sabe o meu nome: respondo uma vez */}};return true}
+ async function vStart(){const r=room();if(!connect())return;const b=$('#cv',el);b.disabled=true;
+  try{const [A,cfg]=await Promise.all([loadAgora(),api('/api/video/token?room='+encodeURIComponent(r))]);A.setLogLevel&&A.setLogLevel(3);
+   const cl=A.createClient({mode:'rtc',codec:'vp8'});V={cl,uid:cfg.uid,room:r,tracks:[]};
+   cl.on('user-joined',u=>tile(u.uid));cl.on('user-left',u=>vg.querySelector(`[data-u="${u.uid}"]`)?.remove());
+   cl.on('user-published',async(u,kind)=>{try{await cl.subscribe(u,kind);kind==='video'?u.videoTrack.play(tile(u.uid).firstChild):u.audioTrack.play()}catch(x){say('','⚠ vídeo: '+x.message)}});
+   cl.on('token-privilege-will-expire',async()=>{try{const n=await api('/api/video/token?room='+encodeURIComponent(r));n.token&&await cl.renewToken(n.token)}catch(x){say('','⚠ vídeo: '+x.message)}});
+   cl.on('connection-state-change',(cur,_,why)=>{if(cur==='DISCONNECTED'&&V&&V.cl===cl&&why&&why!=='LEAVE'){say('',why==='UID_BANNED'?'⚠ vídeo encerrado.':'⚠ vídeo desconectado ('+why+'). Talvez você tenha entrado em outra aba.');vStop(true)}});
+   await cl.join(cfg.app_id,cfg.channel,cfg.token,cfg.uid);
+   try{V.tracks=await A.createMicrophoneAndCameraTracks()}catch{try{V.tracks=[await A.createMicrophoneAudioTrack()];say('','Sem câmera: entrando só com áudio.')}catch{say('','Sem câmera nem microfone: você só assiste.')}}
+   const cam=V.tracks[1];tile(cfg.uid);cam&&cam.play(tile(cfg.uid).firstChild,{mirror:true});V.tracks.length&&await cl.publish(V.tracks);
+   send({t:'vid',on:true});say('','📹 no vídeo da sala '+r)}
+  catch(x){say('','⚠ vídeo: '+x.message);await vStop(true)}finally{b.disabled=false;btns()}}
+ async function vStop(quiet){const v=V;V=null;vg.innerHTML='';btns();if(!v)return;
+  v.tracks.forEach(t=>{try{t.close()}catch{}});try{await v.cl.leave()}catch{}send({t:'vid',on:false});quiet||say('','saiu do vídeo')}
+ $('#cj',el).onclick=connect;
+ $('#cv',el).onclick=()=>V?vStop():vStart();
+ $('#cmic',el).onclick=async()=>{const m=V?.tracks[0];if(m){await m.setMuted(!m.muted);btns()}};
+ $('#ccam',el).onclick=async()=>{const c=V?.tracks[1];if(c){await c.setEnabled(!c.enabled);btns()}};
+ const sendChat=()=>{const i=$('#ci',el);if(!i.value.trim())return;if(!ws||ws.readyState!==1)return say('','Clique em Entrar para conectar à sala.');send({t:'chat',m:i.value});say('eu',i.value);i.value=''};
  $('#cs',el).onclick=sendChat;$('#ci',el).onkeydown=e=>e.key==='Enter'&&sendChat();
- $('#cv',el).onclick=()=>media().catch(e=>say('','⚠ '+e.message));
- $('#cc',el).onclick=async()=>{try{await media();const o=await pc.createOffer();await pc.setLocalDescription(o);send({t:'rtc',o})}catch(e){say('','⚠ '+e.message)}}}
+ el.__close=()=>{vStop(true);if(ws){ws.onclose=null;ws.close();ws=null}}}
 
 /* ---------- Avatar do usuário na barra superior (abre a janela Conta) ---------- */
 const ME=(()=>{let h=null;return{
@@ -109,7 +140,7 @@ function accMod(el){
  const who=()=>P.display_name.trim()||me.email.split('@')[0],
   mark=d=>{const s=$('#sv',el);if(s)s.textContent=d?'● alterações não salvas':''};
  const login=()=>{av=null;el.innerHTML=`<div style="padding:10px"><div class="bar"><input id="em" type="email" placeholder="e-mail" class="no-tr"><input id="pw" type="password" placeholder="senha (mín. 10)"></div>
-  <label><input id="cs" type="checkbox"> Concordo com o tratamento dos meus dados (e-mail, senha criptografada e, se você preencher, os dados do perfil e do avatar) para operar a conta, conforme a LGPD.</label>
+  <label><input id="cs" type="checkbox"> Concordo com o tratamento dos meus dados (e-mail, senha criptografada, cópia na nuvem dos meus projetos e notas da agenda e, se você preencher, os dados do perfil e do avatar) para operar a conta, conforme a LGPD.</label>
   <div class="bar" style="margin-top:8px"><button class="b" data-p="login">Entrar</button><button class="b" data-p="register">Criar conta</button></div><p id="er" class="hint"></p></div>`;applyLang(el)};
  const pane=()=>{const pn=$('#pane',el);
   $$('.tabs button',el).forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===tab));
@@ -124,9 +155,15 @@ function accMod(el){
    GR.map(([k,t,l])=>`<h4>${t}</h4><div class="swr">${l.map(([v,n])=>`<button class="pill" data-k="${k}" data-v="${v}" aria-pressed="${P.avatar[k]===v}">${n}</button>`).join('')}</div>`).join('')+
    `<div class="bar" style="margin-top:12px"><button class="b" data-rand="1">🎲 Surpreender</button><button class="b" data-reset="1" style="background:#6b7c8c">↺ Padrão</button></div>`;
   else pn.innerHTML=`<p>Consentimento LGPD registrado em <b class="no-tr">${esc(new Date(me.consent_at).toLocaleDateString(LS.get('lang','pt-BR')))}</b>.</p>
+   <h4>☁️ Nuvem</h4><p class="hint">Seus projetos do BrickMaster e as notas da Agenda são copiados para a sua conta e aparecem em qualquer navegador em que você entrar.</p>
+   <div class="bar"><button class="b g" id="sy">🔄 Sincronizar agora</button><span id="sys" class="hint no-tr"></span></div><h4>🔒 Seus dados</h4>
    <div class="bar"><button class="b" id="ex">⬇️ Exportar meus dados</button><button class="b" id="out">Sair</button><button class="b" id="del" style="background:#c0392b">🗑 Excluir conta</button></div>
-   <p class="hint">LGPD: você pode exportar (inclui perfil e avatar) ou apagar seus dados a qualquer momento.</p>`;
+   <p class="hint">LGPD: você pode exportar (inclui perfil, avatar, projetos e notas) ou apagar seus dados a qualquer momento. Sair da conta mantém os projetos neste navegador.</p>`;
+  syncLine();
   applyLang(pn)};
+ const syncLine=()=>{const sy=$('#sys',el);if(!sy||!window.SYNC)return;const q=SYNC.state();
+  sy.textContent=q.busy?'Sincronizando…':q.err?'⚠ '+q.err:q.last?'✅ Sincronizado às '+new Date(q.last).toLocaleTimeString(LS.get('lang','pt-BR'),{hour:'2-digit',minute:'2-digit'}):''};
+ const onSync=()=>{if(!el.isConnected)return removeEventListener('bnb:sync',onSync);syncLine()};addEventListener('bnb:sync',onSync);
  const shell=()=>{el.innerHTML=`<div class="acc"><div class="top"><canvas id="avc" class="avbox no-tr" role="img" aria-label="Seu avatar Brick" title="Arraste para girar"></canvas>
    <div class="who"><b id="wn" class="no-tr">${esc(who())}</b><span class="hint no-tr">${esc(me.email)}</span><span class="hint">Papel: <b class="no-tr">${esc(me.role)}</b></span></div></div>
    <div class="tabs" role="tablist">${TABS.map(([k,t])=>`<button role="tab" data-tab="${k}">${t}</button>`).join('')}</div><div id="pane"></div>
@@ -142,15 +179,16 @@ function accMod(el){
  el.oninput=e=>{const f=e.target.dataset.f;if(!f||!P)return;
   if(f==='interests')P.interests=parseInt_(e.target.value);else P[f]=e.target.value;
   if(f==='display_name')$('#wn',el).textContent=who();if(f==='bio')$('#bc',el).textContent=P.bio.length+'/280';mark(true)};
- el.onclick=async e=>{const t=e.target.closest('[data-p],[data-tab],[data-k],[data-rand],[data-reset],[data-save],[data-retry],#ex,#out,#del');if(!t)return;
+ el.onclick=async e=>{const t=e.target.closest('[data-p],[data-tab],[data-k],[data-rand],[data-reset],[data-save],[data-retry],#sy,#ex,#out,#del');if(!t)return;
   try{
-   if(t.dataset.p){const r=await api('/api/auth/'+t.dataset.p,{method:'POST',body:JSON.stringify({email:$('#em',el).value,password:$('#pw',el).value,consent:$('#cs',el).checked})});LS.set('token',r.token);await draw();return handleHash()}
+   if(t.dataset.p){const r=await api('/api/auth/'+t.dataset.p,{method:'POST',body:JSON.stringify({email:$('#em',el).value,password:$('#pw',el).value,consent:$('#cs',el).checked})});LS.set('token',r.token);window.SYNC&&SYNC.start();await draw();return handleHash()}
    if(t.dataset.retry)return draw();
    if(t.dataset.tab){tab=t.dataset.tab;return pane()}
    if(t.dataset.k){P.avatar[t.dataset.k]=t.dataset.v;P.avatar=BA.clean(P.avatar);av.set(P.avatar);if(t.dataset.k==='anim')av.play(P.avatar.anim);mark(true);return pane()}
    if(t.dataset.rand){P.avatar=BA.random();av.set(P.avatar);mark(true);return pane()}
    if(t.dataset.reset){P.avatar=BA.clean(null);av.set(P.avatar);mark(true);return pane()}
    if(t.dataset.save)return save();
+   if(t.id==='sy')return SYNC.start();
    if(t.id==='ex')return dl(JSON.stringify(await api('/api/me/export'),null,2),'blinknbrick-meus-dados.json');
    if(t.id==='out'){LS.set('token',null);ME.reset();return draw()}
    if(t.id==='del'&&confirm('Excluir conta e dados definitivamente?')){await api('/api/me',{method:'DELETE'});LS.set('token',null);ME.reset();draw()}
@@ -183,7 +221,7 @@ const CM={show:null},pubUrl=id=>location.origin+'/#p='+id;
 async function copyText(t){try{await navigator.clipboard.writeText(t);return true}catch{return false}}
 function communityMod(el){
  el.innerHTML=`<div class="tabs" role="tablist" style="margin:0 0 6px"><button role="tab" data-ct="chat" aria-selected="true">💬 Chat</button><button role="tab" data-ct="rank" aria-selected="false">🏆 Ranking</button></div><div id="cp-chat"></div><div id="cp-rank" hidden></div>`;
- const pc=$('#cp-chat',el),pr=$('#cp-rank',el);chatMod(pc);rankMod(pr);
+ const pc=$('#cp-chat',el),pr=$('#cp-rank',el);chatMod(pc);rankMod(pr);el.__close=()=>pc.__close?.();
  const tab=(t,skip)=>{pc.hidden=t!=='chat';pr.hidden=t!=='rank';$$('[data-ct]',el).forEach(b=>b.setAttribute('aria-selected',b.dataset.ct===t));if(t==='rank'&&!skip)pr.__load()};
  $('.tabs',el).onclick=e=>{const b=e.target.closest('[data-ct]');b&&tab(b.dataset.ct)};
  CM.show=id=>{tab('rank',true);pr.__open(id)}}
