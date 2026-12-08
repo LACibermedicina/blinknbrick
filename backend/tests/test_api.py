@@ -99,7 +99,6 @@ def test_frontend_terms_and_changelog_match_backend():
 def test_errors_hide_details_and_reach_admin(client):
     import errlog
     from fastapi import HTTPException
-    from fastapi.testclient import TestClient
 
     # rota de teste que vaza uma chave e outra que quebra
     @main.app.get("/api/_teste/503")
@@ -115,8 +114,12 @@ def test_errors_hide_details_and_reach_admin(client):
     body = r.json()
     assert body["code"].startswith("E-") and body["code"] in body["detail"]
     assert "sk_live" not in r.text and "Stripe" not in r.text and "whsec" not in r.text
-    with TestClient(main.app, raise_server_exceptions=False) as c2:
-        r2 = c2.get("/api/_teste/crash")
+    tr = client._transport  # mesmo cliente (mesmo pool), sem relançar a exceção no teste
+    tr.raise_server_exceptions = False
+    try:
+        r2 = client.get("/api/_teste/crash")
+    finally:
+        tr.raise_server_exceptions = True
     assert r2.status_code == 500 and "RuntimeError" not in r2.text and r2.json()["code"].startswith("E-")
     # 4xx continuam com a mensagem para o usuário
     assert client.get("/api/me").status_code == 401
