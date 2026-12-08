@@ -535,7 +535,7 @@ async def checkout(b: CheckoutIn, request: Request, c=Depends(core.need("builder
                 "back_urls": {k: base + "/?mp=" + k for k in ("success", "failure", "pending")}, "auto_return": "approved",
                 "notification_url": base + "/api/wallet/webhook/mercadopago"})
         if r.status_code >= 400:
-            raise HTTPException(502, "Falha no Mercado Pago")
+            raise HTTPException(502, f"Falha no Mercado Pago: HTTP {r.status_code} {r.text[:300]}")
         return {"provider": "mercadopago", "url": r.json()["init_point"]}
     s = await stripe("POST", "/checkout/sessions", {
         "ui_mode": "form", "mode": "payment",

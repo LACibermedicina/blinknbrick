@@ -2,8 +2,14 @@
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem('bnb.'+k))??d}catch{return d}},set:(k,v)=>{try{localStorage.setItem('bnb.'+k,JSON.stringify(v))}catch{}}};
-async function api(path,opt={}){const t=LS.get('token'),r=await fetch(path,{...opt,headers:{'Content-Type':'application/json',...(t?{Authorization:'Bearer '+t}:{}),...opt.headers}});
- if(!r.ok){const d=(await r.json().catch(()=>({}))).detail;throw new Error(typeof d==='string'?d:'Erro '+r.status)}return r.status===204?null:r.json()}
+async function api(path,opt={}){const t=LS.get('token');let r;
+ try{r=await fetch(path,{...opt,headers:{'Content-Type':'application/json',...(t?{Authorization:'Bearer '+t}:{}),...opt.headers}})}
+ catch{throw ERR.user('Sem conexão com o servidor. Verifique a internet e tente de novo.',{status:0})}
+ if(!r.ok){const j=await r.json().catch(()=>({})),d=j.detail;
+  // 5xx: o servidor já registrou e mandou só o código; sem JSON (proxy fora do ar) a mensagem é genérica
+  if(r.status>=500)throw ERR.user(typeof d==='string'?d:'Serviço temporariamente indisponível. Tente de novo em instantes.',{status:r.status,code:j.code});
+  throw ERR.user(typeof d==='string'?d:r.status===422?'Dados inválidos: confira os campos e tente de novo.':'Não foi possível concluir o pedido.',{status:r.status})}
+ return r.status===204?null:r.json()}
 function dl(txt,name,type='application/json'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type}));a.download=name;a.click()}
 function drag(h,t){h.addEventListener('pointerdown',e=>{if(e.target.closest('button,.tl'))return;const r=t.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;h.setPointerCapture(e.pointerId);
  const mv=ev=>{const o=t.offsetParent?t.offsetParent.getBoundingClientRect():{left:0,top:0};t.style.left=Math.max(0,ev.clientX-o.left-dx)+'px';t.style.top=Math.max(0,ev.clientY-o.top-dy)+'px';t.style.right=t.style.bottom='auto'};
@@ -105,14 +111,14 @@ function chatMod(el){el.innerHTML=`<div class="bar"><input id="rm" value="geral"
   try{const [A,cfg]=await Promise.all([loadAgora(),api('/api/video/token?room='+encodeURIComponent(r))]);A.setLogLevel&&A.setLogLevel(3);
    const cl=A.createClient({mode:'rtc',codec:'vp8'});V={cl,uid:cfg.uid,room:r,tracks:[]};
    cl.on('user-joined',u=>tile(u.uid));cl.on('user-left',u=>vg.querySelector(`[data-u="${u.uid}"]`)?.remove());
-   cl.on('user-published',async(u,kind)=>{try{await cl.subscribe(u,kind);kind==='video'?u.videoTrack.play(tile(u.uid).firstChild):u.audioTrack.play()}catch(x){say('','⚠ vídeo: '+x.message)}});
-   cl.on('token-privilege-will-expire',async()=>{try{const n=await api('/api/video/token?room='+encodeURIComponent(r));n.token&&await cl.renewToken(n.token)}catch(x){say('','⚠ vídeo: '+x.message)}});
+   cl.on('user-published',async(u,kind)=>{try{await cl.subscribe(u,kind);kind==='video'?u.videoTrack.play(tile(u.uid).firstChild):u.audioTrack.play()}catch(x){say('','⚠ vídeo: '+ERR.msg(x))}});
+   cl.on('token-privilege-will-expire',async()=>{try{const n=await api('/api/video/token?room='+encodeURIComponent(r));n.token&&await cl.renewToken(n.token)}catch(x){say('','⚠ vídeo: '+ERR.msg(x))}});
    cl.on('connection-state-change',(cur,_,why)=>{if(cur==='DISCONNECTED'&&V&&V.cl===cl&&why&&why!=='LEAVE'){say('',why==='UID_BANNED'?'⚠ vídeo encerrado.':'⚠ vídeo desconectado ('+why+'). Talvez você tenha entrado em outra aba.');vStop(true)}});
    await cl.join(cfg.app_id,cfg.channel,cfg.token,cfg.uid);
    try{V.tracks=await A.createMicrophoneAndCameraTracks()}catch{try{V.tracks=[await A.createMicrophoneAudioTrack()];say('','Sem câmera: entrando só com áudio.')}catch{say('','Sem câmera nem microfone: você só assiste.')}}
    const cam=V.tracks[1];tile(cfg.uid);cam&&cam.play(tile(cfg.uid).firstChild,{mirror:true});V.tracks.length&&await cl.publish(V.tracks);
    send({t:'vid',on:true});say('','📹 no vídeo da sala '+r)}
-  catch(x){say('','⚠ vídeo: '+x.message);await vStop(true)}finally{b.disabled=false;btns()}}
+  catch(x){say('','⚠ vídeo: '+ERR.msg(x));await vStop(true)}finally{b.disabled=false;btns()}}
  async function vStop(quiet){const v=V;V=null;vg.innerHTML='';btns();if(!v)return;
   v.tracks.forEach(t=>{try{t.close()}catch{}});try{await v.cl.leave()}catch{}send({t:'vid',on:false});quiet||say('','saiu do vídeo')}
  $('#cj',el).onclick=connect;
@@ -140,7 +146,7 @@ function accMod(el){
  const who=()=>P.display_name.trim()||me.email.split('@')[0],
   mark=d=>{const s=$('#sv',el);if(s)s.textContent=d?'● alterações não salvas':''};
  const login=()=>{av=null;el.innerHTML=`<div style="padding:10px"><div class="bar"><input id="em" type="email" placeholder="e-mail" class="no-tr"><input id="pw" type="password" placeholder="senha (mín. 10)"></div>
-  <label><input id="cs" type="checkbox"> Concordo com o tratamento dos meus dados (e-mail, senha criptografada, cópia na nuvem dos meus projetos e notas da agenda e, se você preencher, os dados do perfil e do avatar) para operar a conta, conforme a LGPD.</label>
+  <label><input id="cs" type="checkbox"> Li e aceito os <a href="#" data-legal="termos">Termos de Uso</a> e a <a href="#" data-legal="privacidade">Política de Privacidade</a>, e concordo com o tratamento dos meus dados (e-mail, senha criptografada, cópia na nuvem dos meus projetos e notas da agenda e, se você preencher, os dados do perfil e do avatar) para operar a conta, conforme a LGPD.</label>
   <div class="bar" style="margin-top:8px"><button class="b" data-p="login">Entrar</button><button class="b" data-p="register">Criar conta</button></div><p id="er" class="hint"></p></div>`;applyLang(el)};
  const pane=()=>{const pn=$('#pane',el);
   $$('.tabs button',el).forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===tab));
@@ -171,17 +177,18 @@ function accMod(el){
   av=BA.mount($('#avc',el),P.avatar,{w:170,h:190,auto:true});pane();applyLang(el)};
  const draw=async()=>{if(!LS.get('token'))return login();
   try{const [m,p]=await Promise.all([api('/api/me'),api('/api/me/profile')]);me=m;P=norm(p);ME.set(P);shell()}
-  catch(x){if(/Sessão|Conta não/.test(x.message)){LS.set('token',null);ME.reset();login()}else{el.innerHTML=`<div style="padding:10px"><p>⚠ ${esc(x.message)}</p><button class="b" data-retry="1">Tentar de novo</button></div>`;applyLang(el)}}};
+  catch(x){if(/Sessão|Conta não/.test(ERR.msg(x))){LS.set('token',null);ME.reset();login()}else{el.innerHTML=`<div style="padding:10px"><p>⚠ ${esc(ERR.msg(x))}</p><button class="b" data-retry="1">Tentar de novo</button></div>`;applyLang(el)}}};
  const save=async()=>{const b=$('[data-save]',el),sv=$('#sv',el);b.disabled=true;sv.textContent='Salvando…';
   try{P=norm(await api('/api/me/profile',{method:'PUT',body:JSON.stringify({display_name:P.display_name,bio:P.bio,city:P.city,website:P.website,interests:P.interests,avatar:BA.clean(P.avatar)})}));
    ME.set(P);$('#wn',el).textContent=who();pane();sv.textContent='✅ Salvo'}
-  catch(x){sv.textContent='⚠ '+x.message}finally{b.disabled=false}};
+  catch(x){sv.textContent='⚠ '+ERR.msg(x)}finally{b.disabled=false}};
  el.oninput=e=>{const f=e.target.dataset.f;if(!f||!P)return;
   if(f==='interests')P.interests=parseInt_(e.target.value);else P[f]=e.target.value;
   if(f==='display_name')$('#wn',el).textContent=who();if(f==='bio')$('#bc',el).textContent=P.bio.length+'/280';mark(true)};
- el.onclick=async e=>{const t=e.target.closest('[data-p],[data-tab],[data-k],[data-rand],[data-reset],[data-save],[data-retry],#sy,#ex,#out,#del');if(!t)return;
+ el.onclick=async e=>{const lg=e.target.closest('[data-legal]');if(lg){e.preventDefault();return LEGAL.open(lg.dataset.legal)}
+  const t=e.target.closest('[data-p],[data-tab],[data-k],[data-rand],[data-reset],[data-save],[data-retry],#sy,#ex,#out,#del');if(!t)return;
   try{
-   if(t.dataset.p){const r=await api('/api/auth/'+t.dataset.p,{method:'POST',body:JSON.stringify({email:$('#em',el).value,password:$('#pw',el).value,consent:$('#cs',el).checked})});LS.set('token',r.token);window.SYNC&&SYNC.start();await draw();return handleHash()}
+   if(t.dataset.p){const r=await api('/api/auth/'+t.dataset.p,{method:'POST',body:JSON.stringify({email:$('#em',el).value,password:$('#pw',el).value,consent:$('#cs',el).checked,terms:$('#cs',el).checked})});LS.set('token',r.token);if($('#cs',el).checked)LS.set('terms',LEGAL.TERMS_V);LEGAL.sync();window.ADMIN&&ADMIN.check();window.SYNC&&SYNC.start();await draw();return handleHash()}
    if(t.dataset.retry)return draw();
    if(t.dataset.tab){tab=t.dataset.tab;return pane()}
    if(t.dataset.k){P.avatar[t.dataset.k]=t.dataset.v;P.avatar=BA.clean(P.avatar);av.set(P.avatar);if(t.dataset.k==='anim')av.play(P.avatar.anim);mark(true);return pane()}
@@ -190,12 +197,12 @@ function accMod(el){
    if(t.dataset.save)return save();
    if(t.id==='sy')return SYNC.start();
    if(t.id==='ex')return dl(JSON.stringify(await api('/api/me/export'),null,2),'blinknbrick-meus-dados.json');
-   if(t.id==='out'){LS.set('token',null);ME.reset();return draw()}
+   if(t.id==='out'){LS.set('token',null);ME.reset();window.ADMIN&&ADMIN.check();return draw()}
    if(t.id==='del'&&confirm('Excluir conta e dados definitivamente?')){await api('/api/me',{method:'DELETE'});LS.set('token',null);ME.reset();draw()}
-  }catch(x){const s=$('#sv',el)||$('#er',el);s?s.textContent='⚠ '+x.message:toast(x.message)}};
+  }catch(x){const s=$('#sv',el)||$('#er',el);s?s.textContent='⚠ '+ERR.msg(x):toast(ERR.msg(x))}};
  draw()}
 
-function friendsMod(el){const fail=x=>{const m=$('#fm',el);m?m.textContent=x.message:toast(x.message)};
+function friendsMod(el){const fail=x=>{const m=$('#fm',el);m?m.textContent=ERR.msg(x):toast(ERR.msg(x))};
  const draw=async()=>{if(!LS.get('token')){el.innerHTML='<p>Entre na sua conta (🔐) para adicionar amigos e receber projetos.</p>';return applyLang(el)}
   try{const [fr,inb]=await Promise.all([api('/api/friends'),api('/api/inbox')]),acc=fr.filter(f=>f.status==='accepted'),inc=fr.filter(f=>f.status==='pending'&&!f.outgoing),out=fr.filter(f=>f.status==='pending'&&f.outgoing),
     row=(f,btns)=>`<div class="note"><span class="no-tr">👤 ${esc(f.email)}</span> <span class="bar" style="display:inline-flex;margin:0 0 0 6px">${btns}</span></div>`,
@@ -205,7 +212,7 @@ function friendsMod(el){const fail=x=>{const m=$('#fm',el);m?m.textContent=x.mes
     (inc.length?`<h4>Pedidos de amizade</h4>`+inc.map(f=>row(f,`<button class="b" data-fo="${f.id}">Aceitar</button>${rm(f,'Recusar')}`)).join(''):'')+
     `<h4>Meus amigos</h4>`+(acc.length?acc.map(f=>row(f,rm(f))).join(''):'<p class="hint">Nenhum amigo ainda.</p>')+
     (out.length?`<h4>Aguardando resposta</h4>`+out.map(f=>row(f,rm(f,'Cancelar'))).join(''):'');
-  }catch(x){el.innerHTML=`<p>⚠ ${esc(x.message)}</p>`}applyLang(el)};
+  }catch(x){el.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}applyLang(el)};
  el.onclick=async e=>{const b=e.target.closest('[data-fa],[data-fo],[data-fr],[data-ia],[data-ir]');if(!b)return;const d=b.dataset;
   try{if(d.fa){const v=$('#fe',el).value.trim();if(!v)return;await api('/api/friends',{method:'POST',body:JSON.stringify({email:v})});await draw();const m=$('#fm',el);if(m)m.textContent='Pedido enviado (se o e-mail tiver conta no blinknbrick).';return}
    if(d.fo)await api('/api/friends/'+d.fo+'/accept',{method:'POST'});
@@ -235,14 +242,14 @@ function rankMod(el){let sort='top',scope='all',cur=null;
     <select id="rk-c" aria-label="Filtrar"><option value="all"${scope==='all'?' selected':''}>🌍 Todos</option><option value="friends"${scope==='friends'?' selected':''}>👥 Dos meus amigos</option><option value="mine"${scope==='mine'?' selected':''}>🙋 Meus</option></select><button class="b" data-rk="reload" title="Atualizar">↻</button></div><p id="rk-m" class="hint"></p>`+
     (rows.length?rows.map((r,i)=>`<div class="note rk"><span class="rkn no-tr">${rank?medal(i):''}</span><span class="rke no-tr">${esc(r.emo)}</span><span class="rkt"><b class="no-tr">${esc(r.name)}</b><span class="hint no-tr">${esc(r.author)} · ${r.bricks} peças · ${r.visibility==='friends'?'👥':'🌍'}</span></span><button class="b g" data-ro="${r.id}">Ver</button>${vbtn(r)}</div>`).join(''):
      '<p class="hint">Nada por aqui ainda. Para publicar: clique com o botão direito (ou segure) no ícone de um projeto do desktop → <b>🌐 Publicar na comunidade</b>.</p>')}
-  catch(x){el.innerHTML=`<p>⚠ ${esc(x.message)}</p><button class="b" data-rk="reload">Tentar de novo</button>`}applyLang(el)};
+  catch(x){el.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p><button class="b" data-rk="reload">Tentar de novo</button>`}applyLang(el)};
  const detail=async id=>{if(!LS.get('token'))return needLogin('abrir este projeto');
   try{const r=await api('/api/community/'+id),p=BM.clean(r.body),pt=BM.parts(p);cur=r;
    el.innerHTML=`<div class="bar"><button class="b" data-rk="back">◀ Voltar</button></div><div class="isov no-tr">${BM.iso(p)}</div><h3 class="no-tr" style="margin:6px 0 2px">${esc(r.emo)} ${esc(r.name)}</h3>
     <p class="hint no-tr">por ${esc(r.author)} · ${p.bricks.length} peças · ${pt.length} tipos · ${r.visibility==='friends'?'👥 só amigos':'🌍 todos'}</p>${r.descr?`<p class="no-tr">${esc(r.descr)}</p>`:''}
     <div class="bar">${vbtn(r)}<button class="b g" data-rk="link">🔗 Copiar link</button><button class="b k" data-rk="save">📥 Salvar cópia no desktop</button><button class="b" data-rk="stl" style="background:#8e44ad">🖨️ Baixar STL (.zip)</button>${r.mine?'<button class="b" data-rk="unpub" style="background:#c0392b">Despublicar</button>':''}</div><p id="rk-m" class="hint"></p>
     <p class="hint">Para gerar o relatório em PDF, salve uma cópia no desktop e use <b>📄 Relatório PDF</b> no BrickMaster.</p>`}
-  catch(x){el.innerHTML=`<div class="bar"><button class="b" data-rk="back">◀ Voltar</button></div><p>⚠ ${esc(x.message)}</p>`}applyLang(el)};
+  catch(x){el.innerHTML=`<div class="bar"><button class="b" data-rk="back">◀ Voltar</button></div><p>⚠ ${esc(ERR.msg(x))}</p>`}applyLang(el)};
  el.__load=list;el.__open=detail;
  el.onchange=e=>{if(e.target.id==='rk-s')sort=e.target.value;else if(e.target.id==='rk-c')scope=e.target.value;else return;list()};
  el.onclick=async e=>{const t=e.target.closest('[data-rk],[data-rv],[data-ro]');if(!t)return;const d=t.dataset;
@@ -255,7 +262,7 @@ function rankMod(el){let sort='top',scope='all',cur=null;
    if(d.rk==='stl'){const p=BM.clean(cur.body);return BM.download(BM.stlZip(p),BM.fileName(p).replace(BM.EXT,'')+'-stl.zip','application/zip')}
    if(d.rk==='unpub'&&confirm('Despublicar este projeto? Os votos serão apagados.')){await api('/api/community/'+cur.id,{method:'DELETE'});
     const m=LS.get('pub',{});for(const k in m)if(m[k].id===cur.id)delete m[k];LS.set('pub',m);return list()}
-  }catch(x){say('⚠ '+x.message)}};
+  }catch(x){say('⚠ '+ERR.msg(x))}};
  el.__load=list}
 
 const MODULES=[
@@ -289,6 +296,6 @@ if(LS.get('token'))api('/api/me/profile').then(p=>ME.set(p)).catch(()=>{});
   if(!LS.get('token'))return ar.textContent='Entre na sua conta (🔐) para falar comigo.';
   let ctx='';if($('#sh',av).checked){try{ctx=JSON.stringify(JSON.parse(localStorage.getItem('bm')||'[]').map(p=>({nome:p.name,pecas:p.bricks.length})))}catch{}}
   try{const r=await api('/ai/avatar',{method:'POST',body:JSON.stringify({message:q,context:ctx,lang:LS.get('lang','pt-BR')})});ar.textContent=r.reply;
-   if(!mute&&'speechSynthesis' in window){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(r.reply);u.lang=LS.get('lang','pt-BR');speechSynthesis.speak(u)}}catch(x){ar.textContent='⚠ '+x.message}}})();
+   if(!mute&&'speechSynthesis' in window){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(r.reply);u.lang=LS.get('lang','pt-BR');speechSynthesis.speak(u)}}catch(x){ar.textContent='⚠ '+ERR.msg(x)}}})();
 
 setLang(LS.get('lang','pt-BR'));

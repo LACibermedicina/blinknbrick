@@ -1,5 +1,5 @@
 """Testes de integração da API: precisam de Postgres (DATABASE_URL). No CI, o GitHub Actions sobe um."""
-import os, sys, uuid
+import json, os, sys, uuid
 
 import pytest
 
@@ -23,7 +23,7 @@ def client():
 
 def new_user(client) -> dict:
     email = f"t{uuid.uuid4().hex[:12]}@exemplo.com"
-    r = client.post("/api/auth/register", json={"email": email, "password": "senha-bem-longa", "consent": True})
+    r = client.post("/api/auth/register", json={"email": email, "password": "senha-bem-longa", "consent": True, "terms": True})
     assert r.status_code == 201, r.text
     return {"Authorization": "Bearer " + r.json()["token"]}
 
@@ -35,7 +35,7 @@ def test_health(client):
 def test_register_requires_consent_and_long_password(client):
     e = f"t{uuid.uuid4().hex[:12]}@exemplo.com"
     assert client.post("/api/auth/register", json={"email": e, "password": "senha-bem-longa"}).status_code == 400
-    assert client.post("/api/auth/register", json={"email": e, "password": "curta", "consent": True}).status_code == 400
+    assert client.post("/api/auth/register", json={"email": e, "password": "curta", "consent": True, "terms": True}).status_code == 400
 
 
 def test_cloud_data_roundtrip_is_private(client):
@@ -69,3 +69,90 @@ def test_video_token_modes(client, monkeypatch):
     assert client.get("/api/video/token", params={"room": "geral"}, headers=h).json()["token"] is None
     monkeypatch.setattr(main, "AGORA_APP_ID", "")
     assert client.get("/api/video/token", params={"room": "geral"}, headers=h).status_code == 503
+
+
+def test_terms_required_versioned_and_exported(client):
+    e = f"t{uuid.uuid4().hex[:12]}@exemplo.com"
+    r = client.post("/api/auth/register", json={"email": e, "password": "senha-bem-longa", "consent": True})
+    assert r.status_code == 400 and "Termos" in r.json()["detail"]
+    lg = client.get("/api/legal").json()
+    assert lg["version"] == main.VERSION and lg["terms_version"] == main.TERMS_VERSION and lg["contact"]
+    h = new_user(client)
+    me = client.get("/api/me", headers=h).json()
+    assert me["terms_version"] == main.TERMS_VERSION and me["terms_at"]
+    assert client.post("/api/me/terms", json={"version": "1999-01-01"}, headers=h).status_code == 409
+    assert client.post("/api/me/terms", json={"version": main.TERMS_VERSION}, headers=h).status_code == 200
+    assert client.post("/api/me/terms", json={"version": main.TERMS_VERSION}).status_code == 401
+    assert client.get("/api/me/export", headers=h).json()["user"]["terms_version"] == main.TERMS_VERSION
+
+
+def test_frontend_terms_and_changelog_match_backend():
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[2]
+    legal = (root / "frontend/assets/legal.js").read_text(encoding="utf-8")
+    assert f"TERMS_V:'{main.TERMS_VERSION}'" in legal
+    log = json.loads((root / "frontend/assets/changelog.json").read_text(encoding="utf-8"))
+    assert log[0]["version"] == (root / "VERSION").read_text().strip()
+    assert all(x["version"] and x["date"] and x["items"] for x in log)
+
+
+def test_errors_hide_details_and_reach_admin(client):
+    import errlog
+    from fastapi import HTTPException
+    from fastapi.testclient import TestClient
+
+    # rota de teste que vaza uma chave e outra que quebra
+    @main.app.get("/api/_teste/503")
+    async def _boom503():
+        raise HTTPException(503, "Stripe não configurado (sk_live_ABCDEF1234567890XYZ) whsec_abcdefgh12345678")
+
+    @main.app.get("/api/_teste/crash")
+    async def _crash():
+        raise RuntimeError("falha interna com senha=supersecreta123")
+
+    r = client.get("/api/_teste/503")
+    assert r.status_code == 503
+    body = r.json()
+    assert body["code"].startswith("E-") and body["code"] in body["detail"]
+    assert "sk_live" not in r.text and "Stripe" not in r.text and "whsec" not in r.text
+    with TestClient(main.app, raise_server_exceptions=False) as c2:
+        r2 = c2.get("/api/_teste/crash")
+    assert r2.status_code == 500 and "RuntimeError" not in r2.text and r2.json()["code"].startswith("E-")
+    # 4xx continuam com a mensagem para o usuário
+    assert client.get("/api/me").status_code == 401
+    # navegador relata e recebe código
+    fr = client.post("/api/errors", json={"message": "TypeError: x is undefined", "stack": "at a.js:1 Bearer eyJabcdefghijk.abcdefghijk.abcdefghijk", "where": "/"})
+    assert fr.status_code == 200 and fr.json()["code"].startswith("E-")
+    # rota interna exige a chave
+    assert client.post("/api/internal/errors", json={"message": "x"}).status_code == 403
+    ir = client.post("/api/internal/errors", json={"message": "IA caiu", "source": "ai"},
+                     headers={"X-Internal-Key": errlog.internal_key(main.JWT_SECRET)})
+    assert ir.status_code == 200
+    # usuário comum não vê o painel
+    h = new_user(client)
+    assert client.get("/api/admin/errors", headers=h).status_code == 403
+    # administrador vê, sem segredos, e resolve
+    ra = client.post("/api/auth/register", json={"email": os.environ["ADMIN_EMAIL"], "password": "senha-bem-longa", "consent": True, "terms": True})
+    if ra.status_code == 409:
+        ra = client.post("/api/auth/login", json={"email": os.environ["ADMIN_EMAIL"], "password": "senha-bem-longa"})
+    ha = {"Authorization": "Bearer " + ra.json()["token"]}
+    eid = int(body["code"][2:])
+    it = client.get(f"/api/admin/errors/{eid}", headers=ha).json()
+    assert "Stripe não configurado" in it["message"] and "sk_live_***" in it["message"] and "ABCDEF1234567890XYZ" not in it["message"]
+    assert "whsec_***" in it["message"]
+    crash = client.get(f"/api/admin/errors/{int(r2.json()['code'][2:])}", headers=ha).json()
+    assert "supersecreta123" not in crash["message"] + crash["detail"] and "Traceback" in crash["detail"]
+    fe = client.get("/api/admin/errors?q=" + fr.json()["code"], headers=ha).json()
+    assert fe and "<jwt>" in client.get(f"/api/admin/errors/{fe[0]['id']}", headers=ha).json()["detail"]
+    # repetição em pouco tempo soma no mesmo registro
+    again = client.get("/api/_teste/503").json()["code"]
+    assert again == body["code"]
+    assert client.get("/api/admin/errors/summary", headers=ha).json()["open"] >= 1
+    assert client.post(f"/api/admin/errors/{eid}/resolve", json={"resolved": True}, headers=ha).status_code == 200
+    assert client.get("/api/_teste/503").json()["code"] != body["code"]  # resolvido: novo registro
+
+
+def test_scrub_removes_secrets():
+    import errlog
+    s = errlog.scrub("key sk_test_1234567890abcdef, mp APP_USR-1234567890123456789012-abc, postgresql://blink:pw@db/x, api_key=abc123456")
+    assert "1234567890abcdef" not in s and "APP_USR-***" in s and "blink:pw" not in s and "abc123456" not in s

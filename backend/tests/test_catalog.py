@@ -57,7 +57,7 @@ def client():
 
 
 def user(client):
-    r = client.post("/api/auth/register", json={"email": f"t{uuid.uuid4().hex[:12]}@exemplo.com", "password": "senha-bem-longa", "consent": True})
+    r = client.post("/api/auth/register", json={"email": f"t{uuid.uuid4().hex[:12]}@exemplo.com", "password": "senha-bem-longa", "consent": True, "terms": True})
     return {"Authorization": "Bearer " + r.json()["token"]}
 
 

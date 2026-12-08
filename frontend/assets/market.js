@@ -78,7 +78,7 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
     <span class="hint no-tr">${p.official?'⭐ ':''}${esc(p.author)}${p.size_mm?' · '+P3.fmt(p.size_mm):''}</span>${p.visibility==='private'?'<span class="tg2">privada</span>':''}</button>`).join(''):
     `<p class="hint">${scope==='mine'?'Você ainda não criou peças. Use ➕ Criar peça.':'Nenhuma peça encontrada.'}</p>`;applyLang(g);
    for(const p of rows)if(!p.preview)thumbOf(p).then(src=>{const im=g.querySelector(`[data-th="${p.id}"]`);if(im&&src)im.src=src})}
-  catch(x){const g=$('#p3g',pp);if(g)g.innerHTML=`<p>⚠ ${esc(x.message)}</p>`}}
+  catch(x){const g=$('#p3g',pp);if(g)g.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}}
  async function detail(id){kill();pp.innerHTML='<p class="hint">Carregando peça…</p>';
   try{const p=await api('/api/parts/'+id);T=await P3.tris(p);const inf=P3.info(T),k=KINDS[p.kind]||['🧩',p.kind];
    pp.innerHTML=`<div class="bar"><button class="b" style="background:#6b7c8c" data-p3="back">◀ Voltar</button></div>
@@ -90,7 +90,7 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
       ${p.mine?`<button class="b g" data-p3="vis">${p.visibility==='public'?'🔒 Tornar privada':'🌐 Publicar na base'}</button><button class="b" style="background:#c0392b" data-p3="del">🗑 Excluir</button>`:''}</div>
      <p id="p3m" class="hint"></p></div></div>`;
    v3=V3D.mount($('canvas',pp),T,{color:'#c8c2b4'});C={detail:p};applyLang(pp)}
-  catch(x){pp.innerHTML=`<div class="bar"><button class="b" data-p3="back">◀ Voltar</button></div><p>⚠ ${esc(x.message)}</p>`;applyLang(pp)}}
+  catch(x){pp.innerHTML=`<div class="bar"><button class="b" data-p3="back">◀ Voltar</button></div><p>⚠ ${esc(ERR.msg(x))}</p>`;applyLang(pp)}}
 
  /* ---------- criador ---------- */
  function creator(seed){if(!LS.get('token'))return needLogin();
@@ -126,7 +126,7 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
     else T=MESH.build(C.kind,C.params,C.processed);
     if(!T.length){inf.textContent=C.kind==='stl'?'Escolha um arquivo .stl.':'';v3&&v3.set([]);return}
     const i=P3.info(T);inf.textContent=`📏 ${P3.fmt(i.size)} · ⚖️ ≈ ${i.grams} g · ${i.tris.toLocaleString('pt-BR')} triângulos`;v3&&v3.set(T)}
-   catch(x){inf.textContent='⚠ '+x.message}},ms)}
+   catch(x){inf.textContent='⚠ '+ERR.msg(x)}},ms)}
  function process(){const k=C.kind,src=C.src;if(!src)return;const px=P3.pixels(src,PHOTO_MAX[k]);let out;
   if(k==='relief'||k==='litho'){const g=MESH.blur(MESH.gray(px),px.width,px.height,1),d=new Uint8ClampedArray(px.data.length);for(let i=0;i<g.length;i++){const v=Math.round(g[i]*255);d[4*i]=d[4*i+1]=d[4*i+2]=v;d[4*i+3]=255}out={width:px.width,height:px.height,data:d}}
   if(k==='cartoon')out=MESH.cartoonize(px,{colors:C.opts.colors,outline:C.opts.outline});
@@ -139,14 +139,14 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
     params:C.kind==='stl'?{}:{...MESH.cleanParams(C.kind,C.params),...(C.ref?{ref:C.ref}:{})},img:PHOTO_KINDS.includes(C.kind)?C.img:null,stl_b64:C.kind==='stl'?C.stlB64:null,
     preview:V3D.thumb(T,160,'#c8c2b4'),size_mm:i.size,grams:i.grams,visibility:$('#p3v',pp).value};
    const r=await api('/api/parts',{method:'POST',body:JSON.stringify(body)});toast('Peça salva na base!');scope='mine';setTab('base');detail(r.id)}
-  catch(x){msg('⚠ '+x.message)}finally{b.isConnected&&(b.disabled=false)}}
+  catch(x){msg('⚠ '+ERR.msg(x))}finally{b.isConnected&&(b.disabled=false)}}
  async function readDrawing(img){let im=img;if(!im){const f=await P3.pick('image/*');if(!f)return;im=await P3.img(await P3.readURL(f))}msg('Lendo as medidas com IA… (alguns segundos)');
   try{const px=P3.pixels(im,1600),cv=document.createElement('canvas');cv.width=px.width;cv.height=px.height;cv.getContext('2d').putImageData(px,0,0);
    const hint=prompt('Alguma dica sobre o desenho? (opcional: unidade, qual vista, material)')||'';
    const s=await api('/ai/drawing',{method:'POST',body:JSON.stringify({image:cv.toDataURL('image/jpeg',.85),hint})});
    const kd=s.shape==='brick'?'block':s.shape,pr=s.shape==='brick'?{gx:s.params.w,gy:s.params.l,hu:s.params.t==='p'?1:3}:s.params;
    creator({kind:kd,params:{...MESH.cleanParams(kd,{}),...pr},name:'Peça do desenho',descr:s.notes||'',vis:'private',opts:{},ai:s})}
-  catch(x){msg('⚠ '+x.message)}}
+  catch(x){msg('⚠ '+ERR.msg(x))}}
 
  pp.oninput=e=>{const t=e.target;if(!C||!C.kind)return;
   if(t.dataset.f){const f=t.dataset.f;C.params[f]=t.type==='checkbox'?t.checked:t.tagName==='SELECT'?t.value:t.value===''?undefined:+t.value;rebuild()}
@@ -177,7 +177,7 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
      return creator({kind:p.kind,params:{...MESH.cleanParams(p.kind,{}),...p.params},name:(p.name+' (ajustada)').slice(0,60),descr:p.descr,vis:'private',opts:{colors:4,outline:true,threshold:null,invert:false},img:p.img,processed:px})}
     case 'vis':if(C.detail.visibility!=='public'&&!await UGC.ok('publicar'))return;await api('/api/parts/'+C.detail.id,{method:'PATCH',body:JSON.stringify({visibility:C.detail.visibility==='public'?'private':'public'})});return detail(C.detail.id);
     case 'del':if(confirm('Excluir esta peça da base?')){await api('/api/parts/'+C.detail.id,{method:'DELETE'});scope='mine';return setTab('base')}return}
-  }catch(x){msg('⚠ '+x.message)}};
+  }catch(x){msg('⚠ '+ERR.msg(x))}};
  pp.addEventListener('change',e=>{if(e.target.id==='p3s'){scope=e.target.value;list()}});
  pp.addEventListener('keydown',e=>{if(e.target.id==='p3q'&&e.key==='Enter'){q=e.target.value.trim();list()}});
  el.__detail=id=>{setTab('base');detail(id)};
@@ -211,8 +211,8 @@ const PAY={
      if(res&&res.type==='error')return toast(res.error?.message||'Pagamento não concluído. Tente outro método.');
      box.innerHTML='<p style="text-align:center"><b>Confirmando pagamento…</b><br><span class="hint">Falando com o Stripe</span></p>';
      const ok=await PAY.wait(r.id);m.close();toast(ok?'Pagamento aprovado ✓ Créditos adicionados.':'Pagamento em processamento: os créditos entram assim que o Stripe confirmar (Pix pode levar alguns minutos).');after&&after()}
-    catch(x){toast(x.message||String(x))}})}
-  catch(x){box.innerHTML=`<p>⚠ ${esc(x.message)}</p>`}}};
+    catch(x){toast(ERR.msg(x)||String(x))}})}
+  catch(x){box.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}}};
 
 /* ======================= Rede 3D ======================= */
 const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
@@ -233,7 +233,7 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
   np.innerHTML=`<div class="bar"><button class="b g" data-n="geo">📍 Usar minha localização</button><input id="ncity" placeholder="ou digite cidade / bairro" class="no-tr" style="flex:1" value="${esc(loc?.label||'')}"><button class="b g" data-n="city">Buscar</button></div>
    <p class="hint nm">${loc?'Impressoras mais próximas de <b class="no-tr">'+esc(loc.label)+'</b>. A posição de cada impressora no mapa é aproximada (~1 km): o endereço exato não é mostrado.':'Informe onde você está para ver as impressoras mais próximas.'}</p>
    <div id="nmap" class="nmap"></div><div id="nlist"><p class="hint">Carregando…</p></div>`;applyLang(np);
-  let rows=[];try{rows=await api('/api/printers/near'+(loc?`?lat=${loc.lat}&lon=${loc.lon}`:''))}catch(x){const l=$('#nlist',np);if(l)l.innerHTML=`<p>⚠ ${esc(x.message)}</p>`;return}
+  let rows=[];try{rows=await api('/api/printers/near'+(loc?`?lat=${loc.lat}&lon=${loc.lon}`:''))}catch(x){const l=$('#nlist',np);if(l)l.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`;return}
   if(!$('#nlist',np))return;
   $('#nlist',np).innerHTML=rows.length?rows.map(r=>`<div class="note prow" data-u="${r.user_id}"><div class="bar" style="margin:0"><b class="no-tr">🖨️ ${esc(r.name)}</b><span class="hint no-tr">${esc(r.city)}${r.region?' / '+esc(r.region):''}${r.km!=null?' · ≈ '+r.km+' km':''}</span><span class="hint">· ${r.done} entregas</span></div>
     ${r.printers.map(p=>`<div class="hint no-tr">• ${esc(p.model)} (${esc(p.tech)})${p.volume[0]?` · ${p.volume.join('×')} mm`:''}${p.materials.length?' · '+esc(p.materials.join(', ')):''}${p.multicolor?' · multicor':''}</div>`).join('')}
@@ -256,7 +256,7 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
    if(how==='geo'){const p=await new Promise((ok,no)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(ok,()=>no(new Error('Localização negada pelo navegador')),{timeout:10000,maximumAge:6e5}):no(new Error('Navegador sem localização')));
     loc={lat:+p.coords.latitude.toFixed(3),lon:+p.coords.longitude.toFixed(3),label:'minha localização'}}
    else{const q=$('#ncity',np).value.trim();if(!q)return;const g=await api('/api/geo?q='+encodeURIComponent(q));loc={lat:g.lat,lon:g.lon,label:g.city||q}}
-   LS.set('myloc',loc);mapTab(np)}catch(x){say(np,'⚠ '+x.message)}}
+   LS.set('myloc',loc);mapTab(np)}catch(x){say(np,'⚠ '+ERR.msg(x))}}
 
  /* ---------- pedir impressão ---------- */
  let pendingPart=null;
@@ -277,7 +277,7 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
   $('#ogo',m.el).onclick=async e=>{e.target.disabled=true;try{const pr=$('#opr',m.el);
    const res=await api('/api/orders',{method:'POST',body:JSON.stringify({printer_uid:uid,printer_id:pr&&pr.value?+pr.value:null,part_id:+$('#op',m.el).value,qty:+$('#oq',m.el).value||1,
     material:$('#om',m.el).value,color:$('#oc',m.el).value.trim(),delivery:$('#od',m.el).value,notes:$('#on',m.el).value.trim()})});
-   pendingPart=null;m.close();toast('Pedido enviado! Acompanhe em 📦 Meus pedidos.');show('mine')}catch(x){e.target.disabled=false;toast(x.message)}}}
+   pendingPart=null;m.close();toast('Pedido enviado! Acompanhe em 📦 Meus pedidos.');show('mine')}catch(x){e.target.disabled=false;toast(ERR.msg(x))}}}
 
  /* ---------- pedidos (solicitante e impressor) ---------- */
  async function orders(np,role){np.innerHTML='<p class="hint">Carregando…</p>';
@@ -288,8 +288,8 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
      <span class="hint">${role==='printer'?'de':'para'} <span class="no-tr">${esc(role==='printer'?o.requester_name:o.printer_name)}${o.printer_city&&role!=='printer'?' · '+esc(o.printer_city):''} · ${P3.date(o.created_at)}</span></span></span>
      <span class="ost st-${o.status}"><span class="no-tr">${s[0]}</span> ${s[1]}</span>${o.price?`<b class="no-tr">${o.price} cr</b>`:''}</div></div>`}).join(''):
      `<p class="hint">${role==='printer'?'Nenhum pedido recebido. Para receber, ative o perfil de impressor em 🙋 Meu cadastro.':'Você ainda não pediu impressões. Escolha uma impressora em 🗺️ Impressoras.'}</p>`);applyLang(np)}
-  catch(x){np.innerHTML=`<p>⚠ ${esc(x.message)}</p>`}}
- async function orderDlg(id){let o;try{o=await api('/api/orders/'+id)}catch(x){return toast(x.message)}
+  catch(x){np.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}}
+ async function orderDlg(id){let o;try{o=await api('/api/orders/'+id)}catch(x){return toast(ERR.msg(x))}
   const pr=o.role==='printer',s=OSTATUS[o.status]||['',o.status],qr=o.code?location.origin+'/#qr='+o.id+'.'+o.code:'';
   const acts=pr?{requested:['quote','decline'],quoted:['quote','decline'],accepted:['printing','ready','deliver','pcancel'],printing:['ready','deliver','pcancel'],ready:['deliver','pcancel']}[o.status]||[]:
    {requested:['rcancel'],quoted:['accept','rcancel'],accepted:['rcancel']}[o.status]||[];
@@ -322,7 +322,7 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
     if(a==='accept'){if(!confirm(`Reservar ${o.price} créditos da sua carteira para este pedido?`))return;await api(`/api/orders/${id}/accept`,{method:'POST'});m.close();toast('Pedido pago! Os créditos ficam reservados até a entrega.');show('mine');return orderDlg(id)}
     if(a==='cancel'){if(confirm(o.status==='requested'||o.status==='quoted'?'Cancelar o pedido?':'Cancelar? Os créditos reservados voltam para quem pediu.')){await api(`/api/orders/${id}/cancel`,{method:'POST'});done('Pedido cancelado.')}return}
     if(a==='deliver'){m.close();return deliverDlg(id)}
-   }catch(x){nm.textContent='⚠ '+x.message}})}
+   }catch(x){nm.textContent='⚠ '+ERR.msg(x)}})}
  // impressor confirma a entrega: lê o QR com a câmera (se o navegador souber ler QR) ou digita o código
  function deliverDlg(id,code0=''){const canScan='BarcodeDetector' in window&&navigator.mediaDevices;
   const m=P3.modal(`<h2>✅ Confirmar entrega do pedido #<span class="no-tr">${id}</span></h2><p>Peça para quem recebeu mostrar o QR Code do pedido (em 📦 Meus pedidos).</p>
@@ -331,12 +331,12 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
    <div class="bar"><input class="dcode no-tr" maxlength="12" placeholder="ou digite o código (ex.: ABCD-2345)" value="${esc(code0)}" style="flex:1;text-transform:uppercase"><button class="b k" data-d="1">Confirmar</button></div><p class="hint nm"></p>`);
   let stream=null,stop=()=>{stream&&stream.getTracks().forEach(t=>t.stop());stream=null};m.el.__close=stop;
   const go=async code=>{const nm=$('.nm',m.el);try{const r=await api(`/api/orders/${id}/deliver`,{method:'POST',body:JSON.stringify({code})});stop();m.close();
-   toast(r.already?'Esta entrega já estava confirmada.':`Entrega confirmada! +${r.credited} créditos na sua carteira.`);show('printer')}catch(x){nm.textContent='⚠ '+x.message}};
+   toast(r.already?'Esta entrega já estava confirmada.':`Entrega confirmada! +${r.credited} créditos na sua carteira.`);show('printer')}catch(x){nm.textContent='⚠ '+ERR.msg(x)}};
   m.el.addEventListener('click',async e=>{if(e.target.closest('[data-d]'))return go($('.dcode',m.el).value);
    if(e.target.closest('[data-s]')){const v=$('.scan',m.el);try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});v.srcObject=stream;v.hidden=false;await v.play();
      const det=new BarcodeDetector({formats:['qr_code']}),tick=async()=>{if(!stream)return;try{const c=await det.detect(v);if(c.length){const raw=c[0].rawValue,mm=/#qr=(\d+)\.([A-Z0-9]+)/i.exec(raw);
        if(mm&&+mm[1]!==id){$('.nm',m.el).textContent='⚠ Este QR é de outro pedido (#'+mm[1]+').';}else{stop();v.hidden=true;$('.dcode',m.el).value=mm?mm[2]:raw;return go(mm?mm[2]:raw)}}}catch{}setTimeout(tick,250)};tick()}
-    catch(x){$('.nm',m.el).textContent='⚠ Câmera indisponível: '+x.message}}})}
+    catch(x){$('.nm',m.el).textContent='⚠ Câmera indisponível: '+ERR.msg(x)}}})}
 
  /* ---------- carteira ---------- */
  async function walletTab(np){np.innerHTML='<p class="hint">Carregando…</p>';
@@ -346,10 +346,10 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
      '<p class="hint">A compra de créditos ainda não está ativa neste servidor.</p>'}<p class="hint nm"></p>
     ${P3.role()==='admin'?`<h4>🛠️ Admin: adicionar ou tirar créditos</h4><div class="bar"><input id="ge" type="email" placeholder="e-mail" class="no-tr"><input id="ga" type="number" placeholder="créditos (+/−)" style="width:120px"><input id="gn" placeholder="motivo" class="no-tr"><button class="b g" data-n="grant">Lançar</button></div>`:''}
     <h4>📜 Extrato</h4>${w.tx.length?`<table class="tx"><tbody>${w.tx.map(t=>`<tr><td class="no-tr">${P3.date(t.created_at)}</td><td>${K[t.kind]||t.kind}${t.order_id?' <span class="no-tr">#'+t.order_id+'</span>':''}</td><td class="no-tr ${t.amount<0?'neg':'pos'}">${t.amount>0?'+':''}${t.amount}</td></tr>`).join('')}</tbody></table>`:'<p class="hint">Sem movimentações.</p>'}`;applyLang(np)}
-  catch(x){np.innerHTML=`<p>⚠ ${esc(x.message)}</p>`}}
+  catch(x){np.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}}
 
  /* ---------- meu cadastro (maker / impressor) ---------- */
- async function meTab(np){np.innerHTML='<p class="hint">Carregando…</p>';let M;try{M=await api('/api/maker/me')}catch(x){np.innerHTML=`<p>⚠ ${esc(x.message)}</p>`;return}
+ async function meTab(np){np.innerHTML='<p class="hint">Carregando…</p>';let M;try{M=await api('/api/maker/me')}catch(x){np.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`;return}
   const D={retirada:'🏠 Retirada no local',entrega:'🛵 Entrega em mãos',correio:'📮 Correio'};
   np.innerHTML=`<label class="ck"><input type="checkbox" id="mk"${M.is_maker?' checked':''}> <b>🧑‍🎨 Sou maker</b> <span class="hint">: publico peças na base pública</span></label>
    <label class="ck"><input type="checkbox" id="mp"${M.is_printer?' checked':''}> <b>🖨️ Tenho impressora 3D</b> <span class="hint">: recebo pedidos de impressão</span></label>
@@ -381,12 +381,12 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
    <div class="bar"><button class="b k" id="psv">💾 Salvar</button></div><p class="hint nm"></p>`);
   $('#psv',m.el).onclick=async()=>{const b={model:$('#pm',m.el).value.trim(),tech:$('#pt',m.el).value,materials:$('#pma',m.el).value.split(',').map(s=>s.trim()).filter(Boolean).slice(0,12),
    vol_x:+$('#px',m.el).value||0,vol_y:+$('#py',m.el).value||0,vol_z:+$('#pzz',m.el).value||0,nozzle:+$('#pz',m.el).value||0,multicolor:$('#pmc',m.el).checked,active:$('#pac',m.el).checked};
-   try{await api('/api/maker/printers'+(p.id?'/'+p.id:''),{method:p.id?'PUT':'POST',body:JSON.stringify(b)});m.close();show('me')}catch(x){$('.nm',m.el).textContent='⚠ '+x.message}}}
+   try{await api('/api/maker/printers'+(p.id?'/'+p.id:''),{method:p.id?'PUT':'POST',body:JSON.stringify(b)});m.close();show('me')}catch(x){$('.nm',m.el).textContent='⚠ '+ERR.msg(x)}}}
  async function saveMe(np){const pos=np.__pos,dv=$$('[data-dv]',np).filter(x=>x.checked).map(x=>x.dataset.dv);
   const b={is_maker:$('#mk',np).checked,is_printer:$('#mp',np).checked,accepting:$('#ma',np).checked,address:$('#mad',np).value,city:$('#mci',np).value,region:$('#mre',np).value,
    lat:pos.lat,lon:pos.lon,delivery:dv,about:$('#mab',np).value,price_note:$('#mpn',np).value};
   try{const r=await api('/api/maker/me',{method:'PUT',body:JSON.stringify(b)});say(np,'✅ Cadastro salvo.');
-   if(r.is_printer&&!r.printers.length)setTimeout(()=>printerDlg(np),300);else setTimeout(()=>show('me'),600)}catch(x){say(np,'⚠ '+x.message)}}
+   if(r.is_printer&&!r.printers.length)setTimeout(()=>printerDlg(np),300);else setTimeout(()=>show('me'),600)}catch(x){say(np,'⚠ '+ERR.msg(x))}}
 
  /* ---------- eventos ---------- */
  document.addEventListener('click',async e=>{if(!el||!el.contains(e.target))return;const np=$('#np',el),b=e.target.closest('[data-n],[data-o],[data-buy],[data-pe],[data-pd]');if(!b)return;const d=b.dataset;
@@ -405,13 +405,13 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
      const g=await api('/api/geo?q='+encodeURIComponent(q));np.__pos.lat=g.lat;np.__pos.lon=g.lon;if(!$('#mci',np).value)$('#mci',np).value=g.city;if(!$('#mre',np).value)$('#mre',np).value=g.region;
      say(np,'📍 Ponto aproximado do endereço: ajuste clicando no mapa se precisar.');return np.__mark()}
     case 'msave':return saveMe(np)}
-  }catch(x){say(np,'⚠ '+x.message);b.disabled=false}});
+  }catch(x){say(np,'⚠ '+ERR.msg(x));b.disabled=false}});
  document.addEventListener('keydown',e=>{if(el&&e.target.id==='ncity'&&e.key==='Enter')locate($('#np',el),'city')});
 
  /* ---------- links: QR da entrega e volta do Stripe ---------- */
  function hash(h){let m=/^#qr=(\d{1,9})\.([A-Za-z0-9]{4,12})$/.exec(h);
   if(m){history.replaceState(null,'',location.pathname);if(!ok()){toast('Entre na sua conta (🔐) e abra o link do QR de novo.');return true}
-   open('printer');api('/api/orders/'+m[1]).then(o=>o.role==='printer'?deliverDlg(+m[1],m[2]):toast('Este QR é para o impressor do pedido ler na entrega.')).catch(x=>toast(x.message));return true}
+   open('printer');api('/api/orders/'+m[1]).then(o=>o.role==='printer'?deliverDlg(+m[1],m[2]):toast('Este QR é para o impressor do pedido ler na entrega.')).catch(x=>toast(ERR.msg(x)));return true}
   // volta do banco (3D Secure, Pix) para o formulário do Stripe: confere as sessões pendentes
   m=/^#wallet=(ok|cancel)$/.exec(h);
   if(m){history.replaceState(null,'',location.pathname);open('wallet');
@@ -421,7 +421,7 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
  // volta do Mercado Pago: ?mp=success&payment_id=…
  (()=>{const q=new URLSearchParams(location.search),pid=q.get('payment_id');if(!q.get('mp'))return;history.replaceState(null,'',location.pathname+location.hash);
   if(q.get('mp')==='failure')return setTimeout(()=>toast('Pagamento não concluído.'),500);
-  if(pid&&/^\d+$/.test(pid)&&ok())api('/api/wallet/confirm-mp',{method:'POST',body:JSON.stringify({payment_id:pid})}).then(r=>toast(r.paid?'Pagamento confirmado ✓ Créditos adicionados.':'Pagamento em processamento: os créditos entram assim que o Mercado Pago confirmar.')).catch(x=>toast(x.message))})();
+  if(pid&&/^\d+$/.test(pid)&&ok())api('/api/wallet/confirm-mp',{method:'POST',body:JSON.stringify({payment_id:pid})}).then(r=>toast(r.paid?'Pagamento confirmado ✓ Créditos adicionados.':'Pagamento em processamento: os créditos entram assim que o Mercado Pago confirmar.')).catch(x=>toast(ERR.msg(x)))})();
 
  /* ---------- avisos: pedidos novos (impressor) e orçamentos recebidos (solicitante) ---------- */
  let seen=null;async function poll(){if(!ok())return;try{const [a,b]=await Promise.all([api('/api/orders?role=printer'),api('/api/orders?role=requester')]),

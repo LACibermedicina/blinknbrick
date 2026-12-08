@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import main as core
+import errlog
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger("catalog")
@@ -131,8 +132,9 @@ async def import_catalog(fetch=None) -> dict:
         STATE["last"] = {"at": time.time(), "parts": len(parts), "categories": len(cats), "colors": len(colors)}
         return {"started": True, **STATE["last"]}
     except Exception as e:  # sem internet ou formato novo: o repertório inicial continua valendo
-        STATE["error"] = str(e)[:300]
-        log.warning("importação do catálogo falhou: %s", e)
+        msg, tb = errlog.exc_text(e)
+        code = await errlog.record("catalog", "Importação do catálogo falhou: " + msg, tb, None, "", "catalog.import")
+        STATE["error"] = errlog.user_detail(code)
         return {"started": True, "error": STATE["error"]}
     finally:
         STATE["importing"] = False
@@ -343,8 +345,8 @@ async def recognize(b: RecIn, c=Depends(core.need("builder"))):
             r = await cl.post(BRICKOGNIZE, files={"query_image": (f"foto.{m.group(1)}", raw, f"image/{m.group(1)}")})
         r.raise_for_status()
         res = r.json()
-    except Exception:
-        raise HTTPException(502, "O serviço de reconhecimento não respondeu. Tente de novo ou gere a peça a partir da foto.")
+    except Exception as e:
+        raise HTTPException(502, "Reconhecimento de imagem falhou: " + errlog.exc_text(e)[0])
     items = [i for i in (res.get("items") or []) if i.get("type", "part") == "part"][:5]
     out = []
     for it in items:

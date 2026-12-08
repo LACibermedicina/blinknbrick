@@ -1,8 +1,10 @@
 """blinknbrick AI — tradução contextual da interface e assistente 'Brick' (avatar)."""
-import json, os, re
+import hashlib, hmac, json, logging, os, re, secrets, traceback
 
 import httpx, jwt
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, Field
 
 KEY = os.getenv("ANTHROPIC_API_KEY", "")
@@ -11,7 +13,46 @@ JWT_SECRET = os.environ["JWT_SECRET"]
 LANGS = {"en": "English", "es": "Spanish (Latin America neutral)", "zh-CN": "Simplified Chinese (Mandarin)",
          "hi": "Hindi", "pt-BR": "Brazilian Portuguese"}
 cache: dict[tuple[str, str], str] = {}
+API_URL = os.getenv("API_INTERNAL_URL", "http://api:8000")
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+log = logging.getLogger("blinknbrick.ai")
+
+
+# ---------- Erros: detalhe no registro do administrador (via API); o usuário vê só o código ----------
+async def report(request: Request, message: str, stack: str = "", status: int = 500) -> str:
+    try:
+        uid = int(jwt.decode((request.headers.get("authorization") or "").removeprefix("Bearer "), JWT_SECRET, ["HS256"])["sub"])
+    except Exception:
+        uid = None
+    key = hmac.new(JWT_SECRET.encode(), b"blinknbrick-errlog", hashlib.sha256).hexdigest()
+    try:
+        async with httpx.AsyncClient(timeout=5) as c:
+            r = await c.post(API_URL + "/api/internal/errors", headers={"X-Internal-Key": key},
+                             json={"source": "ai", "message": message, "stack": stack, "status": status,
+                                   "method": request.method, "where": request.url.path, "user_id": uid})
+        return r.json()["code"]
+    except Exception:
+        code = "E-T" + secrets.token_hex(3).upper()
+        log.error("código temporário %s: %s", code, message)
+        return code
+
+
+def _detail(code: str) -> str:
+    return f"Não foi possível concluir agora. Tente de novo em instantes. Código do erro: {code}"
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    if exc.status_code < 500:
+        return JSONResponse({"detail": exc.detail}, exc.status_code)
+    code = await report(request, str(exc.detail), status=exc.status_code)
+    return JSONResponse({"detail": _detail(code), "code": code}, exc.status_code)
+
+
+@app.exception_handler(Exception)
+async def crash(request: Request, exc: Exception):
+    code = await report(request, f"{type(exc).__name__}: {exc}", "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
+    return JSONResponse({"detail": _detail(code), "code": code}, 500)
 
 
 async def ask(system: str, user, max_tokens: int = 2000) -> str:
@@ -23,7 +64,7 @@ async def ask(system: str, user, max_tokens: int = 2000) -> str:
                          json={"model": MODEL, "max_tokens": max_tokens, "system": system,
                                "messages": [{"role": "user", "content": user}]})
     if r.status_code != 200:
-        raise HTTPException(502, "Falha no provedor de IA")
+        raise HTTPException(502, f"Falha no provedor de IA: HTTP {r.status_code} {r.text[:300]}")
     return "".join(b.get("text", "") for b in r.json().get("content", []))
 
 

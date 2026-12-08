@@ -48,7 +48,7 @@ function importMod(el){
   const small=cv.toDataURL('image/jpeg',.85);card.__img=img;card.__name=f.name.replace(/\.[^.]+$/,'').slice(0,60);
   card.innerHTML=`<div class="bar" style="margin:0;align-items:flex-start"><img class="ithumb" alt="Foto enviada" src="${small}"><div style="flex:1;min-width:0"><b class="no-tr">${esc(f.name)}</b><div class="rc hint">🔎 Reconhecendo a peça…</div></div></div>`;
   try{const r=await api('/api/catalog/recognize',{method:'POST',body:JSON.stringify({image:small})});card.__items=r.items;render(card,r.items)}
-  catch(x){render(card,[],x.message)}}
+  catch(x){render(card,[],ERR.msg(x))}}
  function render(card,items,err){const rc=$('.rc',card);
   rc.innerHTML=(items.length?`<div class="rcand">${items.slice(0,3).map((it,i)=>`<div class="rci${i?'':' best'}" data-part="${esc(it.part_num)}" data-name="${esc(it.name)}">${CAT.imgTag(it.img,it.name)}
     <div style="flex:1;min-width:0"><b class="no-tr">${esc(it.name)}</b><div class="hint no-tr">#${esc(it.part_num)}${it.category?' · '+esc(it.category):''} · ${Math.round(it.score*100)}% de confiança${it.in_catalog?'':' · fora do catálogo local'}</div>${CAT.refsHTML(it.refs)}
@@ -70,12 +70,12 @@ function importMod(el){
    if(b.dataset.g){const g=b.dataset.g,w=openWin(MODULES.find(m=>m.id==='parts'));const body=$('.win[data-id=parts] .body');
     if(g==='ai')return body&&body.__drawing&&body.__drawing(card.__img);
     return body&&body.__seed&&body.__seed({kind:g,params:MESH.cleanParams(g,{}),name:card.__name,descr:'',vis:'private',opts:{colors:4,outline:true,threshold:null,invert:false},src:card.__img})}
-  }catch(x){toast(x.message)}});
- async function invDlg(){let rows=[];try{rows=await api('/api/inventory')}catch(x){return toast(x.message)}
+  }catch(x){toast(ERR.msg(x))}});
+ async function invDlg(){let rows=[];try{rows=await api('/api/inventory')}catch(x){return toast(ERR.msg(x))}
   const m=P3.modal(`<h2>📦 Meu repertório</h2><p class="hint">As peças que você tem. Na Montagem, ative "Só meu repertório" para montar só com elas.</p>
    <div class="inv">${rows.length?rows.map(r=>`<div class="bar" data-p="${esc(r.part_num)}" data-c="${r.color_id}">${CAT.imgTag(r.img,r.name)}<span class="sw" style="background:#${esc(r.rgb||'999999')}"></span><span style="flex:1" class="no-tr">${esc(r.name||r.part_num)} <span class="hint">#${esc(r.part_num)} · ${esc(r.color||'')}</span></span>
     <button class="b g" data-q="-1" aria-label="Menos uma">−</button><b class="no-tr">${r.qty}</b><button class="b g" data-q="1" aria-label="Mais uma">+</button></div>`).join(''):'<p class="hint">Vazio. Reconheça peças por foto ou adicione pela Montagem.</p>'}</div>`);
   m.el.addEventListener('click',async e=>{const q=e.target.closest('[data-q]');if(!q)return;const row=q.closest('[data-p]');
-   try{const r=await api('/api/inventory',{method:'POST',body:JSON.stringify({part_num:row.dataset.p,color_id:+row.dataset.c,qty:+q.dataset.q})});r.qty?row.querySelector('b').textContent=r.qty:row.remove()}catch(x){toast(x.message)}})}
+   try{const r=await api('/api/inventory',{method:'POST',body:JSON.stringify({part_num:row.dataset.p,color_id:+row.dataset.c,qty:+q.dataset.q})});r.qty?row.querySelector('b').textContent=r.qty:row.remove()}catch(x){toast(ERR.msg(x))}})}
 }
 (window.EXTRA_MODULES=window.EXTRA_MODULES||[]).push({id:'imgimp',icon:'📸',title:'Identificar por imagem',color:'#8e44ad',w:640,h:620,render:importMod});

@@ -99,6 +99,14 @@ O servidor guarda só parâmetros e a imagem processada. Antes de exportar ou pu
   Arraste da paleta (ou clique e clique na placa), clique para selecionar e arraste para mover, **Espaço** + mouse gira a vista,
   **Delete**/lixeira apagam, **R** gira, setas movem, Ctrl+Z desfaz. Lista de peças (CSV no formato do Rebrickable) e STL só das Peças Compatíveis.
 
+## ⚖️ Sobre e Termos · 🔔 Erros do sistema
+- **Sobre e Termos** (dock): versão do app, histórico de atualizações (`frontend/assets/changelog.json`), Termos de Uso,
+  Privacidade (LGPD), Propriedade Intelectual, Uso Responsável e Segurança, Créditos e Pagamentos, Rede 3D, Denúncias e
+  Limitação de Responsabilidade. O aceite é versionado e registrado na conta (`POST /api/me/terms`, entra na exportação).
+  Contato exibido: `LEGAL_CONTACT` (padrão: `ADMIN_EMAIL`). **Os textos são um modelo: revise com um advogado.**
+- **Erros**: o usuário vê só `Código do erro: E-<id>`. O detalhe (sem chaves/tokens/senhas) fica em `error_log` e aparece para
+  o administrador no sino 🔔 da barra superior. Registros com mais de 180 dias são apagados.
+
 ## Propriedade intelectual
 
 O projeto segue [docs/DIRETRIZES-PI.md](docs/DIRETRIZES-PI.md): interoperabilidade técnica, não cópia; catálogo externo só como referência;

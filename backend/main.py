@@ -6,14 +6,18 @@ from contextlib import asynccontextmanager
 import asyncpg, jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, EmailStr, Field
 
-import agora
+import agora, errlog
 
-VERSION = os.getenv("APP_VERSION", "0.5.0-alpha")
+VERSION = os.getenv("APP_VERSION", "0.6.0-alpha")
+TERMS_VERSION = "2026-12-08"  # muda quando os Termos/Política mudam (igual a LEGAL.TERMS_V em frontend/assets/legal.js)
 JWT_SECRET = os.environ["JWT_SECRET"]
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").lower()
+LEGAL_CONTACT = os.getenv("LEGAL_CONTACT", "").strip() or ADMIN_EMAIL
 ALLOWED_ORIGIN = os.getenv("ALLOWED_ORIGIN", "")
 AGORA_APP_ID = os.getenv("AGORA_APP_ID", "").strip()
 AGORA_CERT = os.getenv("AGORA_APP_CERTIFICATE", "").strip()
@@ -61,6 +65,8 @@ CREATE TABLE IF NOT EXISTS votes(
   created_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY(project_id, user_id));
 CREATE INDEX IF NOT EXISTS votes_project ON votes(project_id);
 -- conteúdo gerado por usuários: moderação e Notice & Takedown (diretrizes de PI, item 5)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_version TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_at TIMESTAMPTZ;
 ALTER TABLE published_projects ADD COLUMN IF NOT EXISTS is_public BOOLEAN GENERATED ALWAYS AS (visibility='public') STORED;
 ALTER TABLE published_projects ADD COLUMN IF NOT EXISTS moderation_status TEXT NOT NULL DEFAULT 'ok';
 ALTER TABLE published_projects ADD COLUMN IF NOT EXISTS dmca_takedown_flag BOOLEAN NOT NULL DEFAULT false;
@@ -73,8 +79,10 @@ ALTER TABLE published_projects ADD COLUMN IF NOT EXISTS takedown_at TIMESTAMPTZ;
 async def lifespan(_):
     global pool
     pool = await asyncpg.create_pool(os.environ["DATABASE_URL"], min_size=1, max_size=5)
+    errlog.POOL = pool
     async with pool.acquire() as c:
         await c.execute(SCHEMA)
+        await c.execute(errlog.SCHEMA)
         await c.execute(market.SCHEMA)
         await market.seed(c)
         await catalog.setup(c)
@@ -84,6 +92,34 @@ async def lifespan(_):
 
 app = FastAPI(title="blinknbrick api", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 api = APIRouter(prefix="/api")
+
+
+# ---------- Erros: o usuário vê só um código; o detalhe vai para o registro do administrador ----------
+def _uid(request: Request):
+    try:
+        return int(jwt.decode((request.headers.get("authorization") or "").removeprefix("Bearer "), JWT_SECRET, ["HS256"])["sub"])
+    except Exception:
+        return None
+
+
+async def _record(request: Request, message, detail="", status=500, source="api"):
+    return await errlog.record(source, message, detail, status, request.method, request.url.path, _uid(request),
+                               request.headers.get("user-agent", ""))
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    if exc.status_code < 500:  # erros do pedido (validação, permissão, não encontrado): a mensagem é para o usuário
+        return JSONResponse({"detail": exc.detail}, exc.status_code, headers=getattr(exc, "headers", None))
+    c = await _record(request, exc.detail, status=exc.status_code)
+    return JSONResponse({"detail": errlog.user_detail(c), "code": c}, exc.status_code)
+
+
+@app.exception_handler(Exception)
+async def crash(request: Request, exc: Exception):
+    msg, tb = errlog.exc_text(exc)
+    c = await _record(request, msg, tb)
+    return JSONResponse({"detail": errlog.user_detail(c), "code": c}, 500)
 
 
 def make_token(uid: int, role: str, email: str) -> str:
@@ -110,6 +146,7 @@ class Cred(BaseModel):
     email: EmailStr
     password: str
     consent: bool = False
+    terms: bool = False
 
 
 @api.get("/health")
@@ -118,18 +155,37 @@ async def health():
     return {"ok": True, "version": VERSION}
 
 
+@api.get("/legal")  # público: versão do app, versão vigente dos Termos e contato jurídico/LGPD
+async def legal():
+    return {"version": VERSION, "terms_version": TERMS_VERSION, "contact": LEGAL_CONTACT}
+
+
+class TermsIn(BaseModel):
+    version: str
+
+
+@api.post("/me/terms")  # registra o aceite da versão vigente (prova de consentimento, LGPD art. 8º §2º)
+async def accept_terms(b: TermsIn, c=Depends(need("viewer"))):
+    if b.version != TERMS_VERSION:
+        raise HTTPException(409, "Os Termos foram atualizados: recarregue a página e leia a versão atual")
+    at = await pool.fetchval("UPDATE users SET terms_version=$1, terms_at=now() WHERE id=$2 RETURNING terms_at", TERMS_VERSION, int(c["sub"]))
+    return {"terms_version": TERMS_VERSION, "terms_at": at}
+
+
 @api.post("/auth/register", status_code=201)
 async def register(b: Cred):
     if not b.consent:
         raise HTTPException(400, "É necessário aceitar o tratamento de dados (LGPD)")
+    if not b.terms:
+        raise HTTPException(400, "É necessário aceitar os Termos de Uso e a Política de Privacidade")
     if len(b.password) < 10:
         raise HTTPException(400, "A senha precisa ter ao menos 10 caracteres")
     email = b.email.lower()
     role = "admin" if email == ADMIN_EMAIL else "builder"
     try:
         uid = await pool.fetchval(
-            "INSERT INTO users(email,pw_hash,role,consent_at) VALUES($1,$2,$3,now()) RETURNING id",
-            email, ph.hash(b.password), role)
+            "INSERT INTO users(email,pw_hash,role,consent_at,terms_version,terms_at) VALUES($1,$2,$3,now(),$4,now()) RETURNING id",
+            email, ph.hash(b.password), role, TERMS_VERSION)
     except asyncpg.UniqueViolationError:
         raise HTTPException(409, "E-mail já cadastrado")
     return {"token": make_token(uid, role, email), "role": role}
@@ -149,7 +205,7 @@ async def login(b: Cred):
 
 @api.get("/me")
 async def me(c=Depends(need("viewer"))):
-    r = await pool.fetchrow("SELECT email,role,consent_at FROM users WHERE id=$1", int(c["sub"]))
+    r = await pool.fetchrow("SELECT email,role,consent_at,terms_version,terms_at FROM users WHERE id=$1", int(c["sub"]))
     if not r:
         raise HTTPException(401, "Conta não existe mais")
     return dict(r)
@@ -231,7 +287,7 @@ async def put_profile(b: ProfileIn, c=Depends(need("viewer"))):
 @api.get("/me/export")  # LGPD: portabilidade
 async def export(c=Depends(need("viewer"))):
     uid = int(c["sub"])
-    u = await pool.fetchrow("SELECT email,role,consent_at,created_at FROM users WHERE id=$1", uid)
+    u = await pool.fetchrow("SELECT email,role,consent_at,terms_version,terms_at,created_at FROM users WHERE id=$1", uid)
     d = await pool.fetch("SELECT kind,body,updated_at FROM user_data WHERE user_id=$1", uid)
     fr = await pool.fetch(
         "SELECT u.email, f.status, f.created_at FROM friendships f "
@@ -522,6 +578,94 @@ async def set_role(uid: int, role: str = Body(..., embed=True), _=Depends(need("
 
 app.include_router(api)
 
+# ---------- Registro de erros: relatos do navegador e do serviço de IA; painel do administrador ----------
+class ErrIn(BaseModel):
+    message: str = Field("", max_length=2000)
+    stack: str = Field("", max_length=8000)
+    where: str = Field("", max_length=300)
+    source: str = "front"
+
+
+@api.post("/errors")  # o navegador relata um erro inesperado e recebe o código para mostrar ao usuário
+async def report_error(b: ErrIn, request: Request):
+    ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "?")
+    if not errlog.allow(ip):
+        raise HTTPException(429, "Muitos relatos de erro em pouco tempo")
+    c = await errlog.record("front", b.message, b.stack, None, "", b.where, _uid(request), request.headers.get("user-agent", ""))
+    return {"code": c}
+
+
+class InternalErrIn(ErrIn):
+    status: int | None = 500
+    method: str = ""
+    user_id: int | None = None
+
+
+@api.post("/internal/errors", include_in_schema=False)  # só o serviço de IA (mesma JWT_SECRET) grava por aqui
+async def internal_error(b: InternalErrIn, x_internal_key: Annotated[str, Header()] = ""):
+    import hmac as _h
+    if not _h.compare_digest(x_internal_key, errlog.internal_key(JWT_SECRET)):
+        raise HTTPException(403, "Sem permissão")
+    src = b.source if b.source in errlog.SOURCES else "ai"
+    return {"code": await errlog.record(src, b.message, b.stack, b.status, b.method, b.where, b.user_id)}
+
+
+ERR_COLS = "id, at, last_at, source, status, method, path, user_id, message, hits, resolved, resolved_at"
+
+
+@api.get("/admin/errors/summary")
+async def errors_summary(c=Depends(need("admin"))):
+    r = await pool.fetchrow("SELECT count(*) FILTER (WHERE NOT resolved) AS open, max(last_at) FILTER (WHERE NOT resolved) AS latest, "
+                            "count(*) FILTER (WHERE NOT resolved AND last_at>now()-interval '24 hours') AS last24h FROM error_log")
+    return dict(r)
+
+
+@api.get("/admin/errors")
+async def errors_list(status: str = "open", source: str = "", q: str = "", limit: int = 100, c=Depends(need("admin"))):
+    w, args = [], []
+    if status in ("open", "resolved"):
+        w.append("NOT resolved" if status == "open" else "resolved")
+    if source:
+        args.append(source); w.append(f"source=${len(args)}")
+    if q:
+        m = re.fullmatch(r"E-(\d{1,9})", q.strip(), re.I)
+        if m:
+            args.append(int(m.group(1))); w.append(f"id=${len(args)}")
+        else:
+            args.append("%" + q[:100] + "%"); w.append(f"(message ILIKE ${len(args)} OR path ILIKE ${len(args)})")
+    args.append(max(1, min(limit, 500)))
+    rows = await pool.fetch(f"SELECT {ERR_COLS} FROM error_log {'WHERE ' + ' AND '.join(w) if w else ''} "
+                            f"ORDER BY last_at DESC LIMIT ${len(args)}", *args)
+    return [{**dict(r), "code": errlog.code(r["id"])} for r in rows]
+
+
+@api.get("/admin/errors/{eid}")
+async def errors_item(eid: int, c=Depends(need("admin"))):
+    r = await pool.fetchrow(f"SELECT {ERR_COLS}, detail, ua FROM error_log WHERE id=$1", eid)
+    if not r:
+        raise HTTPException(404, "Registro não encontrado")
+    u = await pool.fetchval("SELECT email FROM users WHERE id=$1", r["user_id"]) if r["user_id"] else None
+    return {**dict(r), "code": errlog.code(eid), "user_email": u}
+
+
+class Resolve(BaseModel):
+    resolved: bool = True
+
+
+@api.post("/admin/errors/{eid}/resolve")
+async def errors_resolve(eid: int, b: Resolve, c=Depends(need("admin"))):
+    n = await pool.execute("UPDATE error_log SET resolved=$2, resolved_at=CASE WHEN $2 THEN now() END WHERE id=$1", eid, b.resolved)
+    if n.endswith(" 0"):
+        raise HTTPException(404, "Registro não encontrado")
+    return {"ok": True}
+
+
+@api.post("/admin/errors/resolve-all")
+async def errors_resolve_all(c=Depends(need("admin"))):
+    n = await pool.execute("UPDATE error_log SET resolved=true, resolved_at=now() WHERE NOT resolved")
+    return {"resolved": int(n.split()[-1])}
+
+
 import market  # noqa: E402  (no fim: os módulos usam pool, need e txt daqui)
 import catalog  # noqa: E402
 
@@ -572,6 +716,9 @@ async def ws(sock: WebSocket, room: str):
                         peers.discard(p)
     except WebSocketDisconnect:
         pass
+    except Exception as e:
+        msg, tb = errlog.exc_text(e)
+        await errlog.record("chat", msg, tb, None, "WS", "/api/ws/" + room, int(c["sub"]))
     finally:
         peers.discard(sock)
         if not peers:

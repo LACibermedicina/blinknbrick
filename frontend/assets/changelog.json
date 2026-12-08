@@ -1,0 +1,74 @@
+[
+ {
+  "version": "0.6.0-alpha",
+  "date": "2026-12-08",
+  "title": "Central jurídica e transparência",
+  "items": [
+   "Nova janela ⚖️ Sobre e Termos: Termos de Uso, Política de Privacidade (LGPD), Propriedade Intelectual, Uso Responsável e Segurança, Pagamentos e Créditos, Rede 3D, Denúncias e Limitação de Responsabilidade.",
+   "Aceite versionado dos Termos: pedido na primeira visita e sempre que o texto mudar; fica registrado na conta (data e versão) e entra na exportação de dados.",
+   "Criar conta passa a exigir o aceite dos Termos de Uso e da Política de Privacidade, além do consentimento LGPD.",
+   "Versão do app visível na barra superior, com o histórico de atualizações.",
+   "Erros sem detalhes técnicos: o usuário vê só um código (ex.: E-123); o administrador recebe o registro completo, sem chaves nem senhas, em 🔔 Erros do sistema, com histórico e marcação de resolvido.",
+   "Instalação no servidor: reaproveita o .env de instalações anteriores, copia o segredo de webhook do Stripe e desativa configurações antigas do domínio."
+  ]
+ },
+ {
+  "version": "0.5.0-alpha",
+  "date": "2026-12-07",
+  "title": "Conformidade de propriedade intelectual",
+  "items": [
+   "Geometria 100% paramétrica e própria (Bloco Paramétrico Customizado), com folga, chanfro de base, chanfros de 45° e nervuras internas próprias.",
+   "Catálogo externo usado só como referência de planejamento; categorias protegidas (figuras, cabeças, acessórios, estampados, adesivos) bloqueadas para geração 3D.",
+   "Áreas separadas: 🗺️ Planejamento Virtual e 🛠️ Estúdio Paramétrico.",
+   "Aviso de responsabilidade antes de exportar ou publicar; moderação e retirada de conteúdo (Notice & Takedown).",
+   "Implantação em porta livre, atrás do proxy do servidor compartilhado."
+  ]
+ },
+ {
+  "version": "0.4.0-alpha",
+  "date": "2026-12-07",
+  "title": "Catálogo, identificação por imagem e montagem",
+  "items": [
+   "Catálogo de peças por grupos, com referências externas e atribuição.",
+   "📸 Identificar por imagem: reconhece a peça numa foto e sugere o modelo paramétrico equivalente.",
+   "Montagem interativa: arrastar e soltar, girar a vista segurando Espaço, lixeira e tecla Delete."
+  ]
+ },
+ {
+  "version": "0.3.1-alpha",
+  "date": "2026-12-06",
+  "title": "Pagamentos",
+  "items": [
+   "Compra de pacotes de créditos com Stripe (checkout seguro) e alternativa com Mercado Pago."
+  ]
+ },
+ {
+  "version": "0.3.0-alpha",
+  "date": "2026-12-06",
+  "title": "Peças 3D e Rede 3D",
+  "items": [
+   "Base de peças customizadas, peças a partir de desenho técnico, foto e foto cartunizada.",
+   "Cadastro de makers e impressores 3D com mapa aproximado (endereço exato nunca é exibido).",
+   "Pedidos de impressão com orçamento, carteira com reserva de créditos e entrega confirmada por QR."
+  ]
+ },
+ {
+  "version": "0.2.0-alpha",
+  "date": "2026-12-06",
+  "title": "Nuvem e vídeo",
+  "items": [
+   "Projetos e agenda sincronizados na conta.",
+   "Videochamada em grupo na Comunidade.",
+   "Política de segurança de conteúdo (CSP) sem scripts embutidos; testes automáticos e CI."
+  ]
+ },
+ {
+  "version": "0.1.0-alpha",
+  "date": "2026-12-04",
+  "title": "Primeira versão",
+  "items": [
+   "Desktop com janelas: BrickMaster, Grafos, Agenda, Comunidade, Amigos e Conta.",
+   "Assistente Brick com IA, avatar próprio e exportação/exclusão de dados (LGPD)."
+  ]
+ }
+]

@@ -110,7 +110,7 @@ function newDlg(){const m=dmodal(`<h2>✨ O que vamos construir?</h2><p>Descreva
   m.close();changed();flash('p:'+p.id);toast('Projeto criado! Dê duplo clique no ícone para abrir.')}}
 
 async function importFiles(files){let last=null;
- for(const f of [...files].slice(0,10)){try{last=await BM.importFile(f)}catch(e){toast(f.name+': '+e.message)}}
+ for(const f of [...files].slice(0,10)){try{last=await BM.importFile(f)}catch(e){toast(f.name+': '+ERR.msg(e))}}
  if(last){changed();flash('p:'+last.id);toast('Projeto importado!')}}
 async function importPick(){const f=await BM.pickFile();f&&importFiles([f])}
 // arrastar um arquivo .BnBrick para o desktop também importa
@@ -127,8 +127,8 @@ async function sendDlg(id){const p=BM.get(id);if(!p)return;
    `<p>Você ainda não tem amigos na lista. Adicione na janela <b>👥 Amigos</b> e peça para aceitarem o pedido.</p>`;applyLang(m.el);
   box.onclick=async e=>{const b=e.target.closest('[data-f]');if(!b)return;box.querySelectorAll('button').forEach(x=>x.disabled=true);
    try{await api('/api/share',{method:'POST',body:JSON.stringify({to:+b.dataset.f,project:JSON.parse(BM.serialize(p)).project})});m.close();toast('Projeto enviado para '+b.dataset.e+'!')}
-   catch(x){box.querySelectorAll('button').forEach(y=>y.disabled=false);toast(x.message)}}}
- catch(x){box.innerHTML=`<p>⚠ ${esc(x.message)}</p>`}}
+   catch(x){box.querySelectorAll('button').forEach(y=>y.disabled=false);toast(ERR.msg(x))}}}
+ catch(x){box.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}}
 
 /* publicar na comunidade (ranking + votos + link) */
 function publishDlg(id){const p=BM.get(id);if(!p)return;if(!LS.get('token'))return toast('Entre na sua conta (🔐) para publicar projetos.');
@@ -139,7 +139,7 @@ function publishDlg(id){const p=BM.get(id);if(!p)return;if(!LS.get('token'))retu
  $('[data-pb]',m.el).onclick=async e=>{const b=e.target,vis=$('#pv',m.el).value;b.disabled=true;
   try{const r=await api('/api/community/publish',{method:'POST',body:JSON.stringify({local_id:String(id),visibility:vis,project:JSON.parse(BM.serialize(p)).project})}),map=LS.get('pub',{});
    map[id]={id:r.id,visibility:vis};LS.set('pub',map);m.close();const ok=await copyText(pubUrl(r.id));toast(ok?'Projeto publicado! Link copiado.':'Projeto publicado! Link: '+pubUrl(r.id))}
-  catch(x){b.disabled=false;toast(x.message)}}}
+  catch(x){b.disabled=false;toast(ERR.msg(x))}}}
 async function shareLink(id){const pb=LS.get('pub',{})[id];if(!pb)return toast('Este projeto ainda não foi publicado.');toast((await copyText(pubUrl(pb.id)))?'Link copiado!':'Link: '+pubUrl(pb.id))}
 function stlZip(id){const p=BM.get(id);if(!p)return;BM.download(BM.stlZip(p),BM.fileName(p).replace(BM.EXT,'')+'-stl.zip','application/zip')}
 

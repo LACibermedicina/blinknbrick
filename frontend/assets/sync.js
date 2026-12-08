@@ -48,7 +48,7 @@ async function now(){const tk=LS.get('token');if(!tk||!st.on)return;if(st.busy){
    const body={v:1,items:r.M.items,del:r.M.del};if(!same(body,r.cloud))await api('/api/data/'+k,{method:'PUT',body:JSON.stringify(body)})}
   LS.set('syncOwner',me);st.last=Date.now();
   if(changed){window.DESK&&DESK.changed(true);dispatchEvent(new Event('bnb:data'))}}
- catch(x){st.err=x.message;if(/Sessão|Conta não/.test(x.message))st.on=false;else if(!/grande/.test(x.message))console.warn('sync',x)}
+ catch(x){st.err=ERR.msg(x);if(/Sessão|Conta não/.test(ERR.msg(x)))st.on=false;else if(!/grande/.test(ERR.msg(x)))console.warn('sync',x)}
  finally{st.busy=false;emit();if(st.again){st.again=false;soon()}}}
 function soon(ms=2500){clearTimeout(timer);timer=setTimeout(now,ms)}
 function start(){st.on=true;st.err='';now()}

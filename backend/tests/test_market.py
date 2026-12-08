@@ -23,7 +23,7 @@ def client():
 
 def user(client, email=None):
     email = email or f"t{uuid.uuid4().hex[:12]}@exemplo.com"
-    r = client.post("/api/auth/register", json={"email": email, "password": "senha-bem-longa", "consent": True})
+    r = client.post("/api/auth/register", json={"email": email, "password": "senha-bem-longa", "consent": True, "terms": True})
     if r.status_code == 409:
         r = client.post("/api/auth/login", json={"email": email, "password": "senha-bem-longa"})
     return {"Authorization": "Bearer " + r.json()["token"]}

@@ -152,13 +152,13 @@ function mod(el){
 
  /* ---------- paleta por grupos ---------- */
  const fams=$('#bfam',el),cats=$('#bcats',el),grid=$('#bparts',el),more=$('#bmore',el);let groups=[];
- async function loadGroups(){try{groups=await api('/api/catalog/groups')}catch(x){grid.innerHTML=`<p>⚠ ${esc(x.message)}</p>`;return}
+ async function loadGroups(){try{groups=await api('/api/catalog/groups')}catch(x){grid.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`;return}
   fams.innerHTML=`<button role="tab" data-f="" aria-selected="true">⭐ Todas</button>`+groups.map(f=>`<button role="tab" data-f="${f.id}" aria-selected="false"><span class="no-tr">${f.icon}</span> ${esc(f.name)} <span class="hint no-tr">${f.count}</span></button>`).join('');applyLang(fams);parts(true)}
  async function parts(reset){if(reset){S.off=0;grid.innerHTML='<p class="hint">Carregando…</p>'}
   const qs=new URLSearchParams({limit:60,offset:S.off,q:S.q,mine:S.mine});if(S.fam!=null)qs.set('family',S.fam);if(S.cat!=null)qs.set('cat',S.cat);
   try{const rows=await api('/api/catalog/parts?'+qs);if(reset)grid.innerHTML='';
    grid.insertAdjacentHTML('beforeend',rows.map(p=>`<button class="pc${p.model&&!p.model.export3d?' refp':''}" draggable="true" data-part="${esc(p.part_num)}" data-name="${esc(p.name)}" data-model="${esc(JSON.stringify(p.model||null))}" title="${esc(p.name)} (#${esc(p.part_num)}) · arraste para a placa ou clique e depois clique na placa${p.model&&p.model.protected?' · '+esc(CAT.REF_MSG):''}">${CAT.imgTag(p.img,p.name)}<span class="no-tr">${esc(p.name)}</span><small class="no-tr">#${esc(p.part_num)}${p.have?' · tenho '+p.have:''}</small>${p.model&&!p.model.export3d?'<i class="rb" title="Só referência de planejamento: exportação 3D indisponível">🔒</i>':''}</button>`).join('')||(reset?`<p class="hint">${S.mine?'Seu repertório está vazio neste grupo. Adicione peças pelo 📸 Importar por imagem ou pela 📋 lista.':'Nenhuma peça encontrada.'}</p>`:''));
-   S.off+=rows.length;more.hidden=rows.length<60}catch(x){grid.innerHTML=`<p>⚠ ${esc(x.message)}</p>`}}
+   S.off+=rows.length;more.hidden=rows.length<60}catch(x){grid.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}}
  fams.onclick=e=>{const b=e.target.closest('[data-f]');if(!b)return;$$('[data-f]',fams).forEach(x=>x.setAttribute('aria-selected',x===b));S.fam=b.dataset.f===''?null:+b.dataset.f;S.cat=null;
   const f=groups.find(x=>x.id===S.fam);cats.innerHTML=f&&f.categories.length>1?f.categories.map(c=>`<button data-k="${c.id}" class="no-tr">${esc(c.name)} <span class="hint">${c.count}</span></button>`).join(''):'';parts(true)};
  cats.onclick=e=>{const b=e.target.closest('[data-k]');if(!b)return;const on=b.classList.toggle('on');$$('[data-k]',cats).forEach(x=>x!==b&&x.classList.remove('on'));S.cat=on?+b.dataset.k:null;parts(true)};
@@ -176,14 +176,14 @@ function mod(el){
  function save(){try{LS.set('build.draft',{name:$('#bname',el).value,bid:S.bid,items:snap()})}catch{}}
  const data=()=>({v:1,grid:G,items:snap()});
  async function saveServer(){const name=$('#bname',el).value.trim()||'Montagem';
-  try{if(S.bid)await api('/api/builds/'+S.bid,{method:'PUT',body:JSON.stringify({name,data:data()})});else S.bid=(await api('/api/builds',{method:'POST',body:JSON.stringify({name,data:data()})})).id;toast('Montagem salva.');save()}catch(x){toast(x.message)}}
- async function openDlg(){let rows;try{rows=await api('/api/builds')}catch(x){return toast(x.message)}
+  try{if(S.bid)await api('/api/builds/'+S.bid,{method:'PUT',body:JSON.stringify({name,data:data()})});else S.bid=(await api('/api/builds',{method:'POST',body:JSON.stringify({name,data:data()})})).id;toast('Montagem salva.');save()}catch(x){toast(ERR.msg(x))}}
+ async function openDlg(){let rows;try{rows=await api('/api/builds')}catch(x){return toast(ERR.msg(x))}
   const m=P3.modal(`<h2>📂 Minhas montagens</h2>${rows.length?rows.map(r=>`<div class="note bar" style="margin:4px 0"><b class="no-tr" style="flex:1">${esc(r.name)}</b><span class="hint no-tr">${r.n} peças · ${P3.date(r.updated_at)}</span><button class="b g" data-o="${r.id}">Abrir</button><button class="b" style="background:#c0392b" data-d="${r.id}" aria-label="Excluir">✖</button></div>`).join(''):'<p class="hint">Nenhuma montagem salva.</p>'}
    <div class="bar"><button class="b g" data-n="1">➕ Nova montagem</button></div>`);
   m.el.addEventListener('click',async e=>{const o=e.target.closest('[data-o]'),d=e.target.closest('[data-d]');
    try{if(o){const b=await api('/api/builds/'+o.dataset.o);S.bid=b.id;$('#bname',el).value=b.name;S.hist=[];await load(b.data.items||[]);m.close()}
     if(d&&confirm('Excluir esta montagem?')){await api('/api/builds/'+d.dataset.d,{method:'DELETE'});d.closest('.note').remove()}
-    if(e.target.closest('[data-n]')){S.bid=null;S.hist=[];$('#bname',el).value='Minha montagem';await load([]);m.close()}}catch(x){toast(x.message)}})}
+    if(e.target.closest('[data-n]')){S.bid=null;S.hist=[];$('#bname',el).value='Minha montagem';await load([]);m.close()}}catch(x){toast(ERR.msg(x))}})}
  // peças iguais (código + cor) agrupadas
  const bom=()=>{const m=new Map();for(const it of S.items){const k=it.p+'|'+it.c;const r=m.get(k)||{p:it.p,n:it.n,c:it.c,q:0};r.q++;m.set(k,r)}return[...m.values()].sort((a,b)=>b.q-a.q)};
  async function bomDlg(){const rows=bom();let inv=[];try{inv=await api('/api/inventory')}catch{}const have=new Map(inv.map(r=>[r.part_num+'|'+r.color_id,r.qty]));const cs=await CAT.colors().catch(()=>[]),cn=id=>cs.find(c=>c.id===id)?.name||id;
@@ -192,7 +192,7 @@ function mod(el){
     <td class="no-tr"><a href="https://www.bricklink.com/v2/catalog/catalogitem.page?P=${encodeURIComponent(r.p)}" target="_blank" rel="noopener">BrickLink</a> · <a href="https://www.brickowl.com/search/catalog?query=${encodeURIComponent(r.p)}" target="_blank" rel="noopener">BrickOwl</a> · <a href="https://rebrickable.com/parts/${encodeURIComponent(r.p)}/" target="_blank" rel="noopener">Rebrickable</a></td></tr>`}).join('')}</tbody></table>
    <div class="bar"><button class="b g" data-x2="csv">⬇️ CSV (Rebrickable)</button><button class="b g" data-x2="inv">📦 Adicionar ao meu repertório</button></div>`:'<p class="hint">A placa está vazia.</p>'}`);
   m.el.addEventListener('click',async e=>{const b=e.target.closest('[data-x2]');if(!b)return;if(b.dataset.x2==='csv')return exportCSV();
-   b.disabled=true;try{for(const r of rows)await api('/api/inventory',{method:'POST',body:JSON.stringify({part_num:r.p,color_id:r.c,qty:r.q})});toast('Peças adicionadas ao repertório.')}catch(x){toast(x.message)}finally{b.disabled=false}})}
+   b.disabled=true;try{for(const r of rows)await api('/api/inventory',{method:'POST',body:JSON.stringify({part_num:r.p,color_id:r.c,qty:r.q})});toast('Peças adicionadas ao repertório.')}catch(x){toast(ERR.msg(x))}finally{b.disabled=false}})}
  const fname=()=>P3.slug($('#bname',el).value);
  function exportCSV(){BM.download(new Blob(['Part,Color,Quantity\n'+bom().map(r=>`${r.p},${r.c},${r.q}`).join('\n')+'\n'],{type:'text/csv'}),fname()+'.csv','text/csv')}
  // STL só das Peças Compatíveis (motor paramétrico); volumes de referência ficam de fora

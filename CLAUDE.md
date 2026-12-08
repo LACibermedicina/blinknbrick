@@ -22,5 +22,12 @@ antes de escrever código. Resumo do que já está implementado e não pode regr
 - **UGC**: aviso de responsabilidade antes de exportar/publicar (`UGC.ok`); `is_public`, `moderation_status`,
   `dmca_takedown_flag` em peças e projetos publicados; `POST /api/admin/takedown`.
 
+## Erros e versão
+- Nenhuma mensagem técnica ou chave chega ao usuário: 5xx e exceções passam por `backend/errlog.py` (segredos removidos),
+  o usuário recebe só `E-<id>`; o administrador vê em 🔔 Erros do sistema (`/api/admin/errors`). No front, use `ERR.msg(x)`
+  para mostrar erros (nunca `x.message` direto) e `ERR.user('texto')` para erros com mensagem para o usuário.
+- A cada versão: atualize `VERSION`, `frontend/assets/changelog.json` (1º item = VERSION) e, se os textos jurídicos mudarem,
+  `TERMS_VERSION` (backend/main.py) e `LEGAL.TERMS_V` (frontend/assets/legal.js) — os testes conferem.
+
 ## Testes
 `make test` (pytest da API + `node --test tests/*.test.js`). O CI roda os testes da API com Postgres.
