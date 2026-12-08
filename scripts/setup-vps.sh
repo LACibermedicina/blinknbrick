@@ -116,6 +116,8 @@ fi
 chmod 600 .env; chown "$OWNER": .env   # o deploy roda como ${OWNER}
 
 echo "==> Deploy (containers em 127.0.0.1:${APP_PORT_LIVRE})"
+chown -R "$OWNER": "$APP_DIR"   # instalação anterior pode ter deixado arquivos do root (o git recusa repositório de outro dono)
+git config --global --add safe.directory "$APP_DIR" 2>/dev/null || true
 sudo -u "$OWNER" -H bash scripts/deploy.sh
 
 echo "==> Proxy reverso do servidor + HTTPS (mesmo nginx/Caddy do APPET)"
