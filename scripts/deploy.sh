@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f .env ] || { echo "ERRO: .env ausente. Rode scripts/setup-vps.sh primeiro." >&2; exit 1; }
 set -a; . ./.env; set +a
+DOMAIN="${DOMAIN:-blinknbrick.m3d.pro}"
 : "${APP_PORT:?defina APP_PORT no .env (porta livre acima de 1000; o setup-vps.sh escolhe uma)}"
 [ "$APP_PORT" -gt 1000 ] || { echo "ERRO: APP_PORT precisa ser maior que 1000." >&2; exit 1; }
 

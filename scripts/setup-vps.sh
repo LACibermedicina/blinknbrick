@@ -82,13 +82,16 @@ ENV
   chown "$OWNER": .env
   echo "   -> .env criado (segredos do banco e do login gerados aqui)."
 fi
-grep -q '^APP_PORT=' .env || echo "APP_PORT=${APP_PORT_LIVRE}" >> .env
 
 # preenche uma chave do .env só se ela estiver vazia ou ausente (nunca sobrescreve o que já foi configurado)
 put(){ local k="$1" v="$2"; [ -n "$v" ] || return 0
   if grep -qE "^${k}=.+" .env; then return 0; fi
   if grep -q "^${k}=" .env; then sed -i "/^${k}=$/d" .env; fi
   printf '%s=%s\n' "$k" "$v" >> .env; echo "   -> ${k} configurada"; }
+# .env de uma instalação anterior: completa o que faltar (sem trocar senhas que o banco já usa)
+put DOMAIN "$DOMAIN"; put ALLOWED_ORIGIN "https://${DOMAIN}"; put APP_PORT "$APP_PORT_LIVRE"
+put ADMIN_EMAIL "$ADMIN_EMAIL"; put CERTBOT_EMAIL "$CERTBOT_EMAIL"
+put POSTGRES_PASSWORD "$(openssl rand -hex 24)"; put JWT_SECRET "$(openssl rand -hex 32)"
 echo "==> Chaves"
 put REBRICKABLE_API_KEY "${REBRICKABLE_API_KEY:-}"
 if [ -f "$APPET_ENV_FILE" ]; then
@@ -102,7 +105,7 @@ if [ -f "$APPET_ENV_FILE" ]; then
 else
   echo "   AVISO: ${APPET_ENV_FILE} não encontrado; preencha STRIPE_* e as demais chaves em ${APP_DIR}/.env"
 fi
-chmod 600 .env
+chmod 600 .env; chown "$OWNER": .env   # o deploy roda como ${OWNER}
 
 echo "==> Deploy (containers em 127.0.0.1:${APP_PORT_LIVRE})"
 sudo -u "$OWNER" -H bash scripts/deploy.sh
