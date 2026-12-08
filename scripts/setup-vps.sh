@@ -7,6 +7,7 @@
 # O servidor é compartilhado com o APPET: o blinknbrick roda numa porta livre acima de 1000 (só em 127.0.0.1)
 # e é publicado pelo nginx/Caddy que já existe no servidor (scripts/host-proxy.sh), sem disputar as portas 80/443.
 set -euo pipefail
+trap 'echo "ERRO na linha ${LINENO} (comando: ${BASH_COMMAND}). Copie esta saída e envie." >&2' ERR
 PROJETO_NOME="blinknbrick"
 DOMAIN="blinknbrick.m3d.pro"
 EXPECT_IP="${EXPECT_IP:-159.223.22.82}"
@@ -46,11 +47,18 @@ fi
 systemctl enable --now docker
 [ "$OWNER" = root ] || usermod -aG docker "$OWNER"
 
-echo "==> Firewall (UFW) — SSH liberado ANTES de ativar"
-SSH_PORT="$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}')"; SSH_PORT="${SSH_PORT:-22}"
-ufw default deny incoming; ufw default allow outgoing
-ufw limit "${SSH_PORT}/tcp"; ufw allow 80/tcp; ufw allow 443/tcp
-ufw --force enable
+echo "==> Firewall (UFW)"
+if ufw status 2>/dev/null | grep -q "^Status: active"; then
+  # servidor compartilhado: não mexe nas regras existentes, só garante 80/443
+  ufw allow 80/tcp >/dev/null || true; ufw allow 443/tcp >/dev/null || true
+  echo "   UFW já ativo: regras mantidas (80/443 liberadas)"
+else
+  SSH_PORT="$( (sshd -T 2>/dev/null || true) | awk '/^port /{print $2; exit}')"; SSH_PORT="${SSH_PORT:-22}"
+  echo "   SSH liberado ANTES de ativar (porta ${SSH_PORT})"
+  ufw default deny incoming; ufw default allow outgoing
+  ufw limit "${SSH_PORT}/tcp"; ufw allow 80/tcp; ufw allow 443/tcp
+  ufw --force enable
+fi
 # A porta do blinknbrick é publicada só em 127.0.0.1 (não fica exposta na internet, com ou sem UFW).
 
 echo "==> Árvore de diretórios e código em ${APP_DIR}"
