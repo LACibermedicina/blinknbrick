@@ -576,7 +576,6 @@ async def set_role(uid: int, role: str = Body(..., embed=True), _=Depends(need("
     await pool.execute("UPDATE users SET role=$1 WHERE id=$2", role, uid)
 
 
-app.include_router(api)
 
 # ---------- Registro de erros: relatos do navegador e do serviço de IA; painel do administrador ----------
 class ErrIn(BaseModel):
@@ -669,6 +668,7 @@ async def errors_resolve_all(c=Depends(need("admin"))):
 import market  # noqa: E402  (no fim: os módulos usam pool, need e txt daqui)
 import catalog  # noqa: E402
 
+app.include_router(api)
 app.include_router(market.router)
 app.include_router(catalog.router)
 
