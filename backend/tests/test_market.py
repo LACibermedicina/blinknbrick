@@ -206,3 +206,33 @@ def test_takedown_hides_public_part_but_owner_still_sees(client):
     assert mine["removed"] and mine["takedown_reason"] == "Notificação DMCA #12"
     client.post("/api/admin/takedown", headers=adm, json={"kind": "part", "id": pid, "restore": True})
     assert client.get(f"/api/parts/{pid}", headers=other).status_code == 200
+
+
+def test_geo_down_vs_not_found_and_reverse(client, monkeypatch):
+    import market
+    h = user(client)
+
+    async def down(q):
+        raise market.GeoDown("nominatim: HTTP 429; photon: timeout")
+    monkeypatch.setattr(market, "_lookup", down)
+    market._geo_cache.clear()
+    r = client.get("/api/geo", params={"q": "Lugar Qualquer"}, headers=h)
+    assert r.status_code == 502 and r.json()["code"].startswith("E-") and "429" not in r.text
+
+    calls = []
+
+    async def notfound(q):
+        calls.append(q)
+        return None
+    monkeypatch.setattr(market, "_lookup", notfound)
+    market._geo_cache.clear()
+    r = client.get("/api/geo", params={"q": "Rua Inexistente 1, Bairro, Cidade"}, headers=h)
+    assert r.status_code == 404 and len(calls) == 3  # tenta o endereço e depois só as partes finais
+
+    async def rev(lat, lon):
+        return {"lat": lat, "lon": lon, "city": "Campinas", "region": "São Paulo", "label": "Campinas"}
+    monkeypatch.setattr(market, "reverse", rev)
+    assert client.get("/api/geo/reverse", params={"lat": -22.9, "lon": -47.06}, headers=h).json()["city"] == "Campinas"
+    # ponto marcado no mapa sem cidade: a cidade vem do ponto
+    r = client.put("/api/maker/me", headers=h, json={"is_printer": True, "lat": -22.9, "lon": -47.06})
+    assert r.status_code == 200 and r.json()["city"] == "Campinas"

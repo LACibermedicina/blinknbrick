@@ -1,5 +1,18 @@
 [
  {
+  "version": "0.7.0-alpha",
+  "date": "2026-12-08",
+  "title": "Mesa de Montagem 3D e Rede 3D mais confiável",
+  "items": [
+   "🧰 Mesa de Montagem no fundo do desktop: mesa 3D com placa-base e caixas de peças aleatórias (tijolos, placas, lisos, rampas, altos e longos). Clique na peça e depois na placa; arraste, gire (R), apague (Delete ou lixeira), desfaça (Ctrl+Z) e gire a vista com Espaço.",
+   "Busca de peças pela medida ou pelo nome, e ✨ Descrever: o Brick sugere um kit de peças para o que você quer montar e separa tudo numa caixa própria.",
+   "Montagens salvas na conta (ou no navegador, sem login), com lista dentro da mesa; Nova, Reiniciar e abrir no Planejamento Virtual.",
+   "Botão animado no lado direito mostra ou oculta a mesa; abrir qualquer janela oculta a mesa, e ela volta exatamente como estava quando as janelas fecham.",
+   "Rede 3D: quando não há impressores por perto aparece o aviso e o atalho “Quero ser impressor”.",
+   "Localização: mensagens claras (permissão negada, sem sinal, demora), cidade preenchida automaticamente a partir do ponto, busca de endereço com serviço alternativo e tentativa só com cidade/estado."
+  ]
+ },
+ {
   "version": "0.6.0-alpha",
   "date": "2026-12-08",
   "title": "Central jurídica e transparência",

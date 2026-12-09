@@ -8,7 +8,7 @@ e a distância é calculada a partir dessa posição aproximada. O endereço de 
 Créditos: livro-caixa em credit_tx (saldo = soma). Ao aceitar o orçamento, o solicitante tem o valor reservado
 (lançamento 'hold'); ao ler o QR da entrega, o impressor recebe ('earn'); cancelamentos devolvem ('refund').
 """
-import base64, binascii, hashlib, hmac, json, math, os, re, secrets, time
+import asyncio, base64, binascii, hashlib, hmac, json, math, os, re, secrets, time
 
 import asyncpg, httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -33,7 +33,7 @@ MP_TOKEN = os.getenv("MERCADOPAGO_ACCESS_TOKEN", "").strip()
 APP_TAG = "blinknbrick"  # a conta Stripe é dividida com o APPET: só pagamentos marcados com este app são creditados aqui
 CURRENCY = os.getenv("STRIPE_CURRENCY", "brl").strip().lower() or "brl"
 PUBLIC_URL = (os.getenv("PUBLIC_URL") or os.getenv("ALLOWED_ORIGIN") or "").rstrip("/")
-GEO_UA = f"blinknbrick/0.3 ({os.getenv('ADMIN_EMAIL', 'admin')})"
+GEO_UA = f"blinknbrick/{os.getenv('APP_VERSION', '0.7')} (+https://blinknbrick.m3d.pro; {os.getenv('ADMIN_EMAIL', 'admin')})"
 
 
 def _packs(raw: str) -> dict[str, dict]:
@@ -134,39 +134,117 @@ def km(a_lat, a_lon, b_lat, b_lon) -> float:
 
 
 _geo_cache: dict[str, dict | None] = {}
+NOMINATIM = "https://nominatim.openstreetmap.org"
+PHOTON = "https://photon.komoot.io"   # alternativa quando o Nominatim limita ou não responde
+
+
+class GeoDown(Exception):
+    """Os serviços de mapa não responderam (diferente de "lugar não encontrado")."""
+
+
+def _nom(hit: dict) -> dict:
+    a = hit.get("address", {})
+    return {"lat": float(hit["lat"]), "lon": float(hit["lon"]),
+            "city": a.get("city") or a.get("town") or a.get("village") or a.get("municipality") or a.get("county") or "",
+            "region": a.get("state") or "", "label": hit.get("display_name", "")[:200]}
+
+
+def _pho(f: dict) -> dict:
+    p, (lon, lat) = f.get("properties", {}), f["geometry"]["coordinates"][:2]
+    city = p.get("city") or p.get("town") or p.get("village") or p.get("county") or (p.get("name") if p.get("type") in ("city", "town", "village") else "") or ""
+    return {"lat": float(lat), "lon": float(lon), "city": city, "region": p.get("state") or "",
+            "label": ", ".join(x for x in (p.get("name"), p.get("street"), city, p.get("state"), p.get("country")) if x)[:200]}
+
+
+_geo_lock, _geo_last = asyncio.Lock(), [0.0]
+
+
+async def _ask(c: httpx.AsyncClient, url: str, params: dict):
+    async with _geo_lock:  # política de uso do Nominatim: no máximo 1 pedido por segundo
+        wait = 1.05 - (time.monotonic() - _geo_last[0])
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _geo_last[0] = time.monotonic()
+    r = await c.get(url, params=params)
+    if r.status_code != 200:
+        raise GeoDown(f"{url} HTTP {r.status_code}")
+    return r.json()
+
+
+async def _lookup(q: str) -> dict | None:
+    """Nominatim e, se ele falhar, Photon. None = não achou; GeoDown = os dois serviços falharam."""
+    falhas = []
+    async with httpx.AsyncClient(timeout=10, headers={"User-Agent": GEO_UA, "Accept-Language": "pt-BR"}) as c:
+        try:
+            js = await _ask(c, NOMINATIM + "/search", {"q": q, "format": "jsonv2", "limit": 1, "addressdetails": 1, "accept-language": "pt-BR"})
+            return _nom(js[0]) if js else None
+        except Exception as e:
+            falhas.append(f"nominatim: {e!r}")
+        try:
+            js = await _ask(c, PHOTON + "/api/", {"q": q, "limit": 1})
+            fs = js.get("features") or []
+            return _pho(fs[0]) if fs else None
+        except Exception as e:
+            falhas.append(f"photon: {e!r}")
+    raise GeoDown("; ".join(falhas))
 
 
 async def geocode(q: str) -> dict | None:
+    """Endereço completo; sem resultado, tenta só cidade/estado (as partes finais do texto)."""
     q = q.strip()[:200]
     if not q:
         return None
     if q in _geo_cache:
         return _geo_cache[q]
-    try:
-        async with httpx.AsyncClient(timeout=10, headers={"User-Agent": GEO_UA}) as c:
-            r = await c.get("https://nominatim.openstreetmap.org/search",
-                            params={"q": q, "format": "jsonv2", "limit": 1, "addressdetails": 1, "accept-language": "pt-BR"})
-        hit = r.json()[0] if r.status_code == 200 and r.json() else None
-    except Exception:
-        return None
+    parts = [x.strip() for x in q.split(",") if x.strip()]
     out = None
-    if hit:
-        a = hit.get("address", {})
-        out = {"lat": float(hit["lat"]), "lon": float(hit["lon"]),
-               "city": a.get("city") or a.get("town") or a.get("village") or a.get("municipality") or "",
-               "region": a.get("state") or "", "label": hit.get("display_name", "")[:200]}
+    for i in range(len(parts)):
+        out = await _lookup(", ".join(parts[i:]))
+        if out:
+            break
     if len(_geo_cache) > 5000:
         _geo_cache.clear()
     _geo_cache[q] = out
     return out
 
 
+async def reverse(lat: float, lon: float) -> dict | None:
+    falhas = []
+    async with httpx.AsyncClient(timeout=10, headers={"User-Agent": GEO_UA, "Accept-Language": "pt-BR"}) as c:
+        try:
+            js = await _ask(c, NOMINATIM + "/reverse", {"lat": lat, "lon": lon, "format": "jsonv2", "zoom": 14, "addressdetails": 1, "accept-language": "pt-BR"})
+            return _nom(js) if js and "lat" in js else None
+        except Exception as e:
+            falhas.append(f"nominatim: {e!r}")
+        try:
+            js = await _ask(c, PHOTON + "/reverse", {"lat": lat, "lon": lon})
+            fs = js.get("features") or []
+            return _pho(fs[0]) if fs else None
+        except Exception as e:
+            falhas.append(f"photon: {e!r}")
+    raise GeoDown("; ".join(falhas))
+
+
 @router.get("/geo")
 async def geo(q: str, c=Depends(core.need("builder"))):
-    g = await geocode(q)
+    try:
+        g = await geocode(q)
+    except GeoDown as e:
+        raise HTTPException(502, f"Busca de endereço indisponível: {e}")
     if not g:
-        raise HTTPException(404, "Lugar não encontrado")
+        raise HTTPException(404, "Não encontrei esse lugar. Confira a cidade e o estado, ou marque o ponto no mapa.")
     return {"lat": round(g["lat"], 3), "lon": round(g["lon"], 3), "city": g["city"], "region": g["region"], "label": g["label"]}
+
+
+@router.get("/geo/reverse")  # cidade e estado de um ponto (para "usar minha localização")
+async def geo_reverse(lat: float, lon: float, c=Depends(core.need("builder"))):
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise HTTPException(400, "Coordenadas inválidas")
+    try:
+        g = await reverse(round(lat, 4), round(lon, 4))
+    except GeoDown as e:
+        raise HTTPException(502, f"Busca de endereço indisponível: {e}")
+    return {"city": (g or {}).get("city", ""), "region": (g or {}).get("region", ""), "label": (g or {}).get("label", "")}
 
 
 # ---------- cadastro de maker / impressor ----------
@@ -222,13 +300,20 @@ async def maker_put(b: MakerIn, c=Depends(core.need("builder"))):
     address, city, region = core.txt(b.address, 300), core.txt(b.city, 80), core.txt(b.region, 80)
     lat, lon = b.lat, b.lon
     if b.is_printer:
-        if (lat is None or lon is None) and (address or city):
-            g = await geocode(", ".join(x for x in (address, city, region) if x))
-            if g:
-                lat, lon = g["lat"], g["lon"]
-                city, region = city or g["city"], region or g["region"]
+        try:
+            if (lat is None or lon is None) and (address or city):
+                g = await geocode(", ".join(x for x in (address, city, region) if x))
+                if g:
+                    lat, lon = g["lat"], g["lon"]
+                    city, region = city or g["city"], region or g["region"]
+            elif lat is not None and lon is not None and not city:  # ponto marcado no mapa: descobre a cidade
+                g = await reverse(round(lat, 4), round(lon, 4))
+                if g:
+                    city, region = g["city"], region or g["region"]
+        except GeoDown:
+            pass  # serviço de mapa fora: o ponto marcado no mapa basta, se houver
         if lat is None or lon is None:
-            raise HTTPException(400, "Marque a localização da impressora no mapa (ou informe um endereço que o mapa encontre)")
+            raise HTTPException(400, "Marque a localização da impressora no mapa (ou use 📍 Usar minha localização)")
         if not city:
             raise HTTPException(400, "Informe a cidade da impressora")
     pub = public_coords(uid, lat, lon) if lat is not None and lon is not None else (None, None)

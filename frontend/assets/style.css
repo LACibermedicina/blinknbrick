@@ -166,3 +166,41 @@ img.noimg{visibility:hidden}
 .errt th,.errt td{text-align:left;padding:5px 6px;border-bottom:1px solid var(--bd);vertical-align:top}.errt tr[data-id]{cursor:pointer}
 .errt tr[data-id]:hover{background:var(--bg)}.errt tr.ok{opacity:.55}.errt .msg{max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .errpre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--bd);border-radius:10px;padding:8px;max-height:46vh;overflow:auto;font-size:12px}
+/* 🧰 Mesa de Montagem (fundo do desktop) */
+#mesa{position:absolute;inset:0;z-index:3;overflow:hidden;background:#2a1d15}
+#mesa canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none;outline:none}
+#mesa.orbit canvas{cursor:move}
+.mesa-on #icons{display:none}
+#mesa .ms-top{position:absolute;left:10px;right:10px;top:10px;display:flex;gap:10px;align-items:flex-start;pointer-events:none;flex-wrap:wrap}
+#mesa .ms-pan,#mesa .ms-find,#mesa .ms-tray,#mesa .ms-saved{pointer-events:auto;background:var(--glass);backdrop-filter:blur(10px);border:1px solid var(--bd);border-radius:14px;padding:8px 10px;box-shadow:0 8px 24px #0005;color:var(--ink)}
+#mesa .ms-pan{display:flex;flex-direction:column;gap:4px;max-width:330px}#mesa .ms-pan .bar{margin:0;flex-wrap:wrap}
+#mesa .ms-name{font-weight:700}
+#mesa .ms-find{flex:1;min-width:240px;max-width:560px;margin-left:auto}#mesa .ms-find .bar{margin:0}#mesa .ms-q{flex:1;min-width:120px}
+#mesa .ms-txt{width:100%;margin-top:6px;resize:vertical}
+#mesa .ms-tray,#mesa .ms-saved{position:absolute;right:10px;top:120px;width:290px;max-height:calc(100% - 230px);overflow:auto;z-index:2}
+#mesa .ms-saved{right:auto;left:10px;top:200px}
+.ms-pc{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:none;color:inherit;padding:6px 6px;border-radius:9px;cursor:pointer;font:inherit}
+.ms-pc:hover,.ms-pc:focus-visible{background:#0001}.ms-pc .sw{width:16px;height:16px;border-radius:4px;flex:none;border:1px solid #0003}
+.ms-row{display:flex;gap:4px;margin:4px 0}.ms-row .b.g{flex:1;text-align:left}.ms-row.on .b.g{outline:2px solid var(--ac)}
+#mesa .ms-trash{right:14px;bottom:96px;z-index:2}
+#mesa .ms-hint{position:absolute;left:50%;bottom:92px;transform:translateX(-50%);background:#000a;color:#fff;padding:5px 12px;border-radius:10px;font-size:12px;max-width:min(760px,92%);text-align:center;pointer-events:none}
+#mesa .ms-area{position:absolute;left:12px;bottom:92px;margin:0;color:#fff9;font-size:11px;pointer-events:none}
+@media(max-width:700px){#mesa .ms-pan{max-width:none;width:100%}#mesa .ms-find{max-width:none}#mesa .ms-hint,#mesa .ms-area{display:none}#mesa .ms-tray,#mesa .ms-saved{top:auto;bottom:96px;left:10px;right:10px;width:auto;max-height:40%}}
+/* botão da Mesa: maior, animado, no lado oposto aos ícones */
+#mesaFab{position:absolute;right:16px;top:42%;transform:translateY(-50%);z-index:30;display:flex;flex-direction:column;align-items:center;gap:6px;border:0;cursor:pointer;
+ background:linear-gradient(160deg,#ff9a3c,#d35400);color:#fff;border-radius:22px;padding:12px 10px 10px;width:104px;box-shadow:0 10px 26px #0006,inset 0 -4px 0 #0003;font:800 12px system-ui,sans-serif;line-height:1.15;animation:mfbob 3.2s ease-in-out infinite}
+#mesaFab:hover{filter:brightness(1.08)}#mesaFab:focus-visible{outline:3px solid #fff;outline-offset:3px}
+#mesaFab[aria-pressed=true]{background:linear-gradient(160deg,#5b6b7c,#2c3e50)}
+.mf-ic{position:relative;width:58px;height:48px}.mf-ic i{position:absolute;width:30px;height:16px;border-radius:4px;box-shadow:inset 0 -3px 0 #0003}
+.mf-ic i::before,.mf-ic i::after{content:"";position:absolute;top:-5px;width:8px;height:6px;border-radius:3px 3px 0 0;background:inherit}.mf-ic i::before{left:5px}.mf-ic i::after{right:5px}
+.mf-ic i:nth-child(1){left:2px;bottom:0;background:#e74c3c;animation:mfa 2.4s ease-in-out infinite}
+.mf-ic i:nth-child(2){left:26px;bottom:0;background:#2d7ff9;animation:mfa 2.4s ease-in-out .3s infinite}
+.mf-ic i:nth-child(3){left:14px;bottom:17px;background:#f1c40f;animation:mfdrop 2.4s ease-in-out .6s infinite}
+@keyframes mfbob{50%{transform:translateY(calc(-50% - 6px))}}
+@keyframes mfa{50%{transform:translateY(-2px)}}
+@keyframes mfdrop{0%,15%{transform:translateY(-14px);opacity:0}35%,85%{transform:none;opacity:1}100%{opacity:1}}
+#mesaFab[aria-pressed=true]{animation:none}
+@media(max-width:700px){#mesaFab{width:84px;padding:8px 6px;font-size:11px;top:auto;bottom:96px;transform:none;animation:none}}
+@media(prefers-reduced-motion:reduce){#mesaFab,.mf-ic i{animation:none!important}}
+/* Rede 3D: ninguém imprimindo por perto */
+.empty3d{border:2px dashed var(--bd)}

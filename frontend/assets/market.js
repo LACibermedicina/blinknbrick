@@ -220,6 +220,13 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
  const loadLeaflet=()=>leaflet||(leaflet=new Promise((res,rej)=>{if(window.L)return res(window.L);const c=document.createElement('link');c.rel='stylesheet';c.href='vendor/leaflet/leaflet.css';document.head.append(c);
   const s=document.createElement('script');s.src='vendor/leaflet/leaflet.js';s.onload=()=>window.L?res(window.L):rej();s.onerror=()=>{leaflet=null;s.remove();rej()};document.head.append(s)}));
  const myloc=()=>LS.get('myloc',null);
+ // posição do navegador, com a causa real da falha (permissão, sem sinal ou demora)
+ const here=(hi)=>new Promise((ok,no)=>{if(!navigator.geolocation)return no(ERR.user('Este navegador não informa a localização. Digite a cidade ou marque o ponto no mapa.'));
+  if(!window.isSecureContext)return no(ERR.user('A localização só funciona em conexão segura (https).'));
+  navigator.geolocation.getCurrentPosition(ok,e=>no(ERR.user(e.code===1?'Permissão de localização negada. Libere a localização para este site nas configurações do navegador, ou digite a cidade.':
+   e.code===3?'A localização demorou demais para responder. Tente de novo, digite a cidade ou marque o ponto no mapa.':'Não consegui obter sua posição agora (GPS ou rede). Digite a cidade ou marque o ponto no mapa.')),
+   {enableHighAccuracy:!!hi,timeout:hi?20000:12000,maximumAge:hi?0:6e5})});
+ const placeOf=async(lat,lon)=>{try{return await api(`/api/geo/reverse?lat=${lat}&lon=${lon}`)}catch{return{city:'',region:''}}};
  function open(t){const w=openWin(MODULES.find(m=>m.id==='net'));if(t)show(t)}
  function mod(body){el=body;el.innerHTML=`<div class="tabs" role="tablist" style="margin:0 0 8px">${[['map','🗺️ Impressoras'],['mine','📦 Meus pedidos'],['printer','🖨️ Painel do impressor'],['wallet','💳 Carteira'],['me','🙋 Meu cadastro']].map(([k,t])=>`<button role="tab" data-nt="${k}">${t}</button>`).join('')}</div><div id="np"></div>`;
   $('.tabs',el).onclick=e=>{const b=e.target.closest('[data-nt]');b&&show(b.dataset.nt)};el.__close=()=>{map&&map.remove();map=null;el=null};show(tab)}
@@ -235,6 +242,11 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
    <div id="nmap" class="nmap"></div><div id="nlist"><p class="hint">Carregando…</p></div>`;applyLang(np);
   let rows=[];try{rows=await api('/api/printers/near'+(loc?`?lat=${loc.lat}&lon=${loc.lon}`:''))}catch(x){const l=$('#nlist',np);if(l)l.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`;return}
   if(!$('#nlist',np))return;
+  const others=rows.filter(r=>!r.mine),meP=rows.find(r=>r.mine);
+  if(!others.length){$('#nlist',np).innerHTML=`<div class="note empty3d"><p><b>🔎 Nenhum usuário impressor foi localizado ainda${loc?` perto de <span class="no-tr">${esc(loc.label)}</span>`:''}.</b></p>
+    ${meP?'<p class="hint">Você já está no mapa como impressor: assim que outros usuários pedirem, os pedidos aparecem em 🖨️ Painel do impressor.</p>':
+    '<p class="hint">Tem uma impressora 3D? Entre na rede como impressor: você aparece no mapa (só com a posição aproximada) e recebe pedidos com pagamento em créditos garantidos por reserva.</p><div class="bar"><button class="b k" data-n="beprinter">🖨️ Quero ser impressor</button></div>'}</div>`;
+   applyLang($('#nlist',np));np.__rows=rows;return drawMap($('#nmap',np),rows,loc)}
   $('#nlist',np).innerHTML=rows.length?rows.map(r=>`<div class="note prow" data-u="${r.user_id}"><div class="bar" style="margin:0"><b class="no-tr">🖨️ ${esc(r.name)}</b><span class="hint no-tr">${esc(r.city)}${r.region?' / '+esc(r.region):''}${r.km!=null?' · ≈ '+r.km+' km':''}</span><span class="hint">· ${r.done} entregas</span></div>
     ${r.printers.map(p=>`<div class="hint no-tr">• ${esc(p.model)} (${esc(p.tech)})${p.volume[0]?` · ${p.volume.join('×')} mm`:''}${p.materials.length?' · '+esc(p.materials.join(', ')):''}${p.multicolor?' · multicor':''}</div>`).join('')}
     ${r.about?`<div class="no-tr">${esc(r.about)}</div>`:''}${r.price_note?`<div class="hint no-tr">💰 ${esc(r.price_note)}</div>`:''}
@@ -253,8 +265,8 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
   const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys),sx=x1-x0,sy=y1-y0,W=600,H=220,X=x=>sx?20+(x-x0)/sx*(W-40):W/2,Y=y=>sy?H-20-(y-y0)/sy*(H-40):H/2;
   box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" class="no-tr" role="img" aria-label="Posição aproximada das impressoras">${pts.map(([x,y,r])=>r?`<circle cx="${X(x)}" cy="${Y(y)}" r="8" fill="#ff5a5f"><title>${esc(r.name)}</title></circle>`:`<circle cx="${X(x)}" cy="${Y(y)}" r="6" fill="#2d7ff9"><title>Você</title></circle>`).join('')}</svg>`}
  async function locate(np,how){try{let loc;
-   if(how==='geo'){const p=await new Promise((ok,no)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(ok,()=>no(new Error('Localização negada pelo navegador')),{timeout:10000,maximumAge:6e5}):no(new Error('Navegador sem localização')));
-    loc={lat:+p.coords.latitude.toFixed(3),lon:+p.coords.longitude.toFixed(3),label:'minha localização'}}
+   if(how==='geo'){say(np,'📍 Obtendo sua localização…');const p=await here(false),lat=+p.coords.latitude.toFixed(3),lon=+p.coords.longitude.toFixed(3),g=await placeOf(lat,lon);
+    loc={lat,lon,label:g.city?(g.city+(g.region?' / '+g.region:'')):'minha localização'}}
    else{const q=$('#ncity',np).value.trim();if(!q)return;const g=await api('/api/geo?q='+encodeURIComponent(q));loc={lat:g.lat,lon:g.lon,label:g.city||q}}
    LS.set('myloc',loc);mapTab(np)}catch(x){say(np,'⚠ '+ERR.msg(x))}}
 
@@ -382,6 +394,11 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
   $('#psv',m.el).onclick=async()=>{const b={model:$('#pm',m.el).value.trim(),tech:$('#pt',m.el).value,materials:$('#pma',m.el).value.split(',').map(s=>s.trim()).filter(Boolean).slice(0,12),
    vol_x:+$('#px',m.el).value||0,vol_y:+$('#py',m.el).value||0,vol_z:+$('#pzz',m.el).value||0,nozzle:+$('#pz',m.el).value||0,multicolor:$('#pmc',m.el).checked,active:$('#pac',m.el).checked};
    try{await api('/api/maker/printers'+(p.id?'/'+p.id:''),{method:p.id?'PUT':'POST',body:JSON.stringify(b)});m.close();show('me')}catch(x){$('.nm',m.el).textContent='⚠ '+ERR.msg(x)}}}
+ // "Quero ser impressor": abre o cadastro já com a opção marcada e o mapa para posicionar a impressora
+ function becomePrinter(){show('me');const t=setInterval(()=>{const np=el&&$('#np',el),mp=np&&$('#mp',np);if(!mp)return;clearInterval(t);
+  if(!mp.checked){mp.checked=true;$('#mpx',np).hidden=$('#mpr',np).hidden=false;np.__mm&&np.__mm()}
+  say(np,'Marque a posição da impressora (📍 Usar minha localização ou clique no mapa), confira a cidade e salve. Depois cadastre o modelo da impressora.');
+  $('#mpx',np).scrollIntoView({behavior:'smooth',block:'start'})},60);setTimeout(()=>clearInterval(t),5000)}
  async function saveMe(np){const pos=np.__pos,dv=$$('[data-dv]',np).filter(x=>x.checked).map(x=>x.dataset.dv);
   const b={is_maker:$('#mk',np).checked,is_printer:$('#mp',np).checked,accepting:$('#ma',np).checked,address:$('#mad',np).value,city:$('#mci',np).value,region:$('#mre',np).value,
    lat:pos.lat,lon:pos.lon,delivery:dv,about:$('#mab',np).value,price_note:$('#mpn',np).value};
@@ -399,8 +416,10 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
     case 'geo':case 'city':return locate(np,d.n);
     case 'req':return requestDlg(np,+d.u);
     case 'grant':{const r=await api('/api/admin/credits',{method:'POST',body:JSON.stringify({email:$('#ge',np).value.trim(),amount:Math.round(+$('#ga',np).value),note:$('#gn',np).value})});toast('Lançado. Saldo do usuário: '+r.balance);return show('wallet')}
-    case 'mgeo':{const p=await new Promise((ok,no)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(ok,()=>no(new Error('Localização negada pelo navegador')),{enableHighAccuracy:true,timeout:15000}):no(new Error('Navegador sem localização')));
-     np.__pos.lat=+p.coords.latitude.toFixed(6);np.__pos.lon=+p.coords.longitude.toFixed(6);return np.__mark()}
+    case 'mgeo':{say(np,'📍 Obtendo sua localização…');const p=await here(true);np.__pos.lat=+p.coords.latitude.toFixed(6);np.__pos.lon=+p.coords.longitude.toFixed(6);np.__mark();
+     const g=await placeOf(np.__pos.lat,np.__pos.lon);if(g.city&&!$('#mci',np).value)$('#mci',np).value=g.city;if(g.region&&!$('#mre',np).value)$('#mre',np).value=g.region;
+     return say(np,'📍 Posição marcada'+(g.city?` em ${g.city}`:'')+'. Ajuste clicando no mapa se precisar e salve o cadastro.')}
+    case 'beprinter':return becomePrinter();
     case 'maddr':{const q=[$('#mad',np).value,$('#mci',np).value,$('#mre',np).value].filter(Boolean).join(', ');if(!q)return say(np,'Preencha endereço e cidade.');
      const g=await api('/api/geo?q='+encodeURIComponent(q));np.__pos.lat=g.lat;np.__pos.lon=g.lon;if(!$('#mci',np).value)$('#mci',np).value=g.city;if(!$('#mre',np).value)$('#mre',np).value=g.region;
      say(np,'📍 Ponto aproximado do endereço: ajuste clicando no mapa se precisar.');return np.__mark()}
@@ -429,7 +448,7 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
    if(PAY.pend().length&&await PAY.checkAll())toast('Pagamento confirmado ✓ Créditos adicionados à sua carteira.');
    if(seen){if(n.req>seen.req)toast(`🖨️ Novo pedido de impressão! Veja em Rede 3D → Painel do impressor.`);if(n.quo>seen.quo)toast(`💬 Você recebeu um orçamento! Veja em Rede 3D → Meus pedidos.`)}seen=n}catch{}}
  setInterval(poll,60000);setTimeout(poll,4000);
- return{mod,open,show,order,hash}})();
+ return{mod,open,show,order,hash,becomePrinter:()=>{open();becomePrinter()}}})();
 
 (window.EXTRA_MODULES=window.EXTRA_MODULES||[]).push(
  {id:'parts',icon:'🛠️',title:'Estúdio Paramétrico',color:'#16a085',w:820,h:620,render:partsMod},

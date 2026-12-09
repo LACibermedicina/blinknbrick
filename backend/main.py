@@ -13,7 +13,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 import agora, errlog
 
-VERSION = os.getenv("APP_VERSION", "0.6.0-alpha")
+VERSION = os.getenv("APP_VERSION", "0.7.0-alpha")
 TERMS_VERSION = "2026-12-08"  # muda quando os Termos/Política mudam (igual a LEGAL.TERMS_V em frontend/assets/legal.js)
 JWT_SECRET = os.environ["JWT_SECRET"]
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").lower()
