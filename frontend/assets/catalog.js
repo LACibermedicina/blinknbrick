@@ -25,7 +25,20 @@ const CAT=(()=>{
  const credit='<p class="hint credit">Catálogo de referência: dados do <a href="https://rebrickable.com" target="_blank" rel="noopener">Rebrickable</a> · reconhecimento: <a href="https://brickognize.com" target="_blank" rel="noopener">Brickognize</a> · links para BrickLink e BrickOwl. Uso só para planejamento: a geometria 3D é sempre gerada pelo Estúdio Paramétrico.</p>';
  const REF_MSG='Referência Visual de Planejamento Virtual (Exportação 3D indisponível)';
  const imgTag=(src,alt='')=>`<img loading="lazy" alt="${esc(alt)}" src="${esc(src||'')}">`;
- return{colors,rgb,isTrans,proxy,models,refsHTML,credit,imgTag,REF_MSG}})();
+ // peça customizada (Estúdio Paramétrico) para as montagens: malha centrada, área em pinos e altura em mm.
+ // Malhas muito pesadas (relevo de foto, STL) viram uma caixa do mesmo tamanho na montagem; o STL da peça continua completo.
+ const customs=new Map(),CP=8,MAXT=2500;
+ const cpId=p=>{const m=/^cp:(\d+)$/.exec(p||'');return m?+m[1]:null};
+ async function custom(id){if(customs.has(id))return customs.get(id);const pr=(async()=>{const part=await api('/api/parts/'+id),raw=await P3.tris(part),b=MESH.bounds(raw);
+  const o=[(b.lo[0]+b.hi[0])/2,(b.lo[1]+b.hi[1])/2,b.lo[2]],sz=b.size,w=Math.max(1,Math.round(sz[0]/CP)),l=Math.max(1,Math.round(sz[1]/CP));let tris,simple=false;
+  if(raw.length<=MAXT)tris=raw.map(t=>t.map(v=>[v[0]-o[0],v[1]-o[1],v[2]-o[2]]));
+  else{simple=true;const hx=sz[0]/2,hy=sz[1]/2,h=sz[2],v=(i,j,k)=>[i?hx:-hx,j?hy:-hy,k?h:0],q=(a,b,c,d)=>[[a,b,c],[a,c,d]];
+   tris=[...q(v(0,0,0),v(0,1,0),v(1,1,0),v(1,0,0)),...q(v(0,0,1),v(1,0,1),v(1,1,1),v(0,1,1)),...q(v(0,0,0),v(1,0,0),v(1,0,1),v(0,0,1)),...q(v(0,1,0),v(0,1,1),v(1,1,1),v(1,1,0)),...q(v(0,0,0),v(0,0,1),v(0,1,1),v(0,1,0)),...q(v(1,0,0),v(1,1,0),v(1,1,1),v(1,0,1))]}
+  return{tris,col:new Uint16Array(tris.length).fill(16),w,l,h:sz[2],ref:false,custom:true,simple,noCull:true,name:part.name,author:part.author}})();
+  customs.set(id,pr);pr.catch(()=>customs.delete(id));return pr}
+ // a categoria "Peças customizadas" do catálogo: as compartilhadas por todos e as suas
+ const customList=(q='',off=0,scope='all')=>api('/api/parts?'+new URLSearchParams({scope,q,limit:60,offset:off}));
+ return{colors,rgb,isTrans,proxy,models,refsHTML,credit,imgTag,REF_MSG,custom,customList,cpId}})();
 // o onerror inline das miniaturas não roda com a CSP: trata o erro de imagem por delegação
 document.addEventListener('error',e=>{const t=e.target;if(t.tagName==='IMG'&&t.closest('.cgrid,.rcand,.inv'))t.classList.add('noimg')},true);
 

@@ -73,10 +73,20 @@ def test_printer_requires_location_and_map_hides_address(client):
 def test_parts_visibility_rules(client):
     h = user(client)
     base = {"name": "Placa", "kind": "plate", "params": {"w": 40, "d": 20, "h": 3}, "preview": PNG}
-    assert client.post("/api/parts", headers=h, json=base | {"visibility": "public"}).status_code == 403  # precisa ser maker
+    # qualquer usuário escolhe compartilhar na hora de salvar; privada só o dono vê
+    shared = client.post("/api/parts", headers=h, json=base | {"name": "Placa compartilhada", "visibility": "public"}).json()["id"]
     pid = client.post("/api/parts", headers=h, json=base).json()["id"]
     other = user(client)
     assert client.get(f"/api/parts/{pid}", headers=other).status_code == 404
+    assert client.get(f"/api/parts/{shared}", headers=other).status_code == 200
+    ids = lambda hh, sc, q="": {r["id"] for r in client.get("/api/parts", headers=hh, params={"scope": sc, "q": q, "limit": 200}).json()}
+    assert shared in ids(other, "community") and pid not in ids(other, "community") and pid not in ids(other, "all")
+    assert {pid, shared} <= ids(h, "all") and {pid, shared} == ids(h, "mine")
+    assert not any(r["official"] for r in client.get("/api/parts", headers=other, params={"scope": "community"}).json())
+    assert shared in ids(other, "all", "compartilhada") and shared not in ids(other, "all", "inexistente-xyz")
+    sm = client.get("/api/parts/summary", headers=h).json()
+    assert (sm["total"], sm["shared"], sm["private"]) == (2, 1, 1) and sm["community"] >= 1
+    assert client.get("/api/parts", headers=h, params={"scope": "tudo"}).status_code == 400
     assert client.post("/api/parts", headers=h, json=base | {"kind": "relief"}).status_code == 400  # foto sem imagem
     assert client.post("/api/parts", headers=h, json=base | {"kind": "virus"}).status_code == 400
     stl = __import__("base64").b64encode(b"\0" * 80 + (1).to_bytes(4, "little") + b"\0" * 50).decode()

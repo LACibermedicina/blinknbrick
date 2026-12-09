@@ -275,7 +275,12 @@ const MODULES=[
  ...(window.EXTRA_MODULES||[])];
 $('#dock').innerHTML=MODULES.map(m=>`<button class="ic3d no-tr" style="--c:${m.color}" data-id="${m.id}" title="${m.title}" aria-label="${m.title}">${m.icon}</button>`).join('');
 $('#side').innerHTML=MODULES.map(m=>`<button data-id="${m.id}">${m.icon} ${m.title}</button>`).join('');
-for(const sel of ['#dock','#side'])$(sel).onclick=e=>{const b=e.target.closest('[data-id]');b&&openWin(MODULES.find(m=>m.id===b.dataset.id))};
+for(const sel of ['#dock','#side']){$(sel).onclick=e=>{const b=e.target.closest('[data-id]');b&&openWin(MODULES.find(m=>m.id===b.dataset.id))};
+ // duplo clique no ícone fecha a janela daquele módulo
+ $(sel).ondblclick=e=>{const b=e.target.closest('[data-id]'),w=b&&$(`.win[data-id="${b.dataset.id}"]`);if(w){e.preventDefault();closeWin(w)}}}
+// barra lateral: ☰ mostra/oculta (lembrado neste navegador)
+(()=>{const sh=$('#shell'),bt=$('#sidet'),set=off=>{sh.classList.toggle('noside',off);bt.setAttribute('aria-expanded',String(!off));bt.title=off?'Mostrar a barra lateral':'Ocultar a barra lateral';LS.set('side.off',off)};
+ set(LS.get('side.off',false));bt.onclick=()=>set(!sh.classList.contains('noside'))})();
 
 /* ---------- Links de projetos da Comunidade: https://site/#p=ID ---------- */
 function handleHash(){if(typeof NET!=='undefined'&&NET.hash(location.hash))return;const m=/^#p=(\d{1,9})$/.exec(location.hash);if(!m)return;openWin(MODULES.find(x=>x.id==='chat'));CM.show(+m[1])}
@@ -292,6 +297,8 @@ if(LS.get('token'))api('/api/me/profile').then(p=>ME.set(p)).catch(()=>{});
  const b=$('.bubble',av),ar=$('#ar',av),upd=()=>$('#am',av).textContent=mute?'🔇':'🔊';upd();drag($('.face',av),av);
  $('#am',av).onclick=()=>{mute=!mute;LS.set('mute',mute);mute&&speechSynthesis.cancel();upd()};
  $('#ao',av).onclick=()=>{open=!open;b.hidden=!open;open&&applyLang(av)};
+ // duplo clique fora da caixa do assistente fecha a conversa (e não fecha também a janela em foco)
+ document.addEventListener('dblclick',e=>{if(open&&!av.contains(e.target)){open=false;b.hidden=true;e.stopPropagation()}},true);
  $('#aq',av).onkeydown=async e=>{if(e.key!=='Enter'||!e.target.value.trim())return;const q=e.target.value;e.target.value='';ar.textContent='…';
   if(!LS.get('token'))return ar.textContent='Entre na sua conta (🔐) para falar comigo.';
   let ctx='';if($('#sh',av).checked){try{ctx=JSON.stringify(JSON.parse(localStorage.getItem('bm')||'[]').map(p=>({nome:p.name,pecas:p.bricks.length})))}catch{}}

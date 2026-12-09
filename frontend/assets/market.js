@@ -60,24 +60,39 @@ const UGC={ok(what){try{if(sessionStorage.getItem('bnb.ugc')==='1')return Promis
   m.el.__close=()=>res(false);$('.ugco',m.el).onclick=()=>{if($('.ugcs',m.el).checked)try{sessionStorage.setItem('bnb.ugc','1')}catch{}m.el.__close=null;res(true);m.close()}})}};
 
 /* ======================= 🛠️ Estúdio Paramétrico ======================= */
-function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,T=[];
+function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3=null,C=null,timer=0,T=[];
  const kill=()=>{v3&&v3.destroy();v3=null};el.__close=kill;
- el.innerHTML=`<div class="area area-studio">🛠️ <b>Estúdio Paramétrico</b> · Geração 3D customizada a partir das suas medidas e imagens</div><div class="tabs" role="tablist" style="margin:0 0 8px"><button role="tab" data-pt="base">📚 Base de peças</button><button role="tab" data-pt="new">➕ Criar peça</button></div><div id="pp"></div>`;
+ el.innerHTML=`<div class="area area-studio">🛠️ <b>Estúdio Paramétrico</b> · Geração 3D customizada a partir das suas medidas e imagens</div><div class="tabs" role="tablist" style="margin:0 0 8px"><button role="tab" data-pt="base">🔎 Todas as peças</button><button role="tab" data-pt="mine">🙋 Minhas peças customizadas</button><button role="tab" data-pt="new">➕ Criar peça</button></div><div id="pp"></div>`;
  const pp=$('#pp',el),msg=t=>{const m=$('#p3m',el);m?m.textContent=t:toast(t)};
- const setTab=t=>{tab=t;kill();$$('[data-pt]',el).forEach(b=>b.setAttribute('aria-selected',b.dataset.pt===t));t==='base'?list():creator()};
+ const setTab=t=>{if(t!==tab)q='';tab=t;kill();$$('[data-pt]',el).forEach(b=>b.setAttribute('aria-selected',b.dataset.pt===t));t==='base'?list():t==='mine'?mine():creator()};
  $('.tabs',el).onclick=e=>{const b=e.target.closest('[data-pt]');b&&setTab(b.dataset.pt)};
  const needLogin=()=>{pp.innerHTML='<p>Entre na sua conta (🔐) para ver e criar peças.</p>';applyLang(pp)};
 
- /* ---------- base de peças ---------- */
- async function list(){if(!LS.get('token'))return needLogin();
-  pp.innerHTML=`<div class="bar"><select id="p3s" aria-label="Quais peças"><option value="public"${scope==='public'?' selected':''}>🌍 Base pública</option><option value="mine"${scope==='mine'?' selected':''}>🙋 Minhas peças</option></select>
-   <input id="p3q" placeholder="Buscar peça…" value="${esc(q)}" style="flex:1"><button class="b" data-p3="new">➕ Criar</button></div><p id="p3m" class="hint"></p><div class="pgrid" id="p3g"><p class="hint">Carregando…</p></div>`;applyLang(pp);
-  try{const rows=await api(`/api/parts?scope=${scope}&q=${encodeURIComponent(q)}`),g=$('#p3g',pp);if(!g)return;
-   g.innerHTML=rows.length?rows.map(p=>`<button class="pcard" data-pid="${p.id}"><img alt="" data-th="${p.id}"${p.preview?` src="${esc(p.preview)}"`:''}>
+  /* ---------- todas as peças: acervo, compartilhadas por todos os usuários e as minhas ---------- */
+ const card=p=>`<button class="pcard" data-pid="${p.id}"><img alt="" data-th="${p.id}"${p.preview?` src="${esc(p.preview)}"`:''}>
     <b class="no-tr">${esc(p.name)}</b><span class="hint"><span class="no-tr">${KINDS[p.kind]?.[0]||'🧩'}</span> ${esc(KINDS[p.kind]?.[1]||p.kind)}</span>
-    <span class="hint no-tr">${p.official?'⭐ ':''}${esc(p.author)}${p.size_mm?' · '+P3.fmt(p.size_mm):''}</span>${p.visibility==='private'?'<span class="tg2">privada</span>':''}</button>`).join(''):
-    `<p class="hint">${scope==='mine'?'Você ainda não criou peças. Use ➕ Criar peça.':'Nenhuma peça encontrada.'}</p>`;applyLang(g);
-   for(const p of rows)if(!p.preview)thumbOf(p).then(src=>{const im=g.querySelector(`[data-th="${p.id}"]`);if(im&&src)im.src=src})}
+    <span class="hint no-tr">${p.official?'⭐ ':''}${esc(p.author)}${p.size_mm?' · '+P3.fmt(p.size_mm):''}</span>${p.removed?'<span class="tg2" style="background:#c0392b">retirada</span>':p.mine?(p.visibility==='public'?'<span class="tg2" style="background:#27ae60">🌐 compartilhada</span>':'<span class="tg2">🔒 privada</span>'):''}</button>`;
+ const thumbs=(g,rows)=>{for(const p of rows)if(!p.preview)thumbOf(p).then(src=>{const im=g.querySelector(`[data-th="${p.id}"]`);if(im&&src)im.src=src})};
+ const kindOpts=()=>`<option value="">Todos os tipos</option>`+Object.entries(KINDS).map(([k,v])=>`<option value="${k}"${kindF===k?' selected':''}>${v[0]} ${esc(v[1])}</option>`).join('');
+ async function list(more){if(!LS.get('token'))return needLogin();
+  if(!more){off=0;pp.innerHTML=`<div class="bar"><input id="p3q" placeholder="🔎 Buscar em todas as peças disponíveis (nome ou descrição)…" value="${esc(q)}" style="flex:1;min-width:180px">
+   <select id="p3s" aria-label="Quais peças"><option value="all"${scope==='all'?' selected':''}>📚 Todas que posso usar</option><option value="public"${scope==='public'?' selected':''}>🌍 Catálogo público (compartilhadas)</option><option value="community"${scope==='community'?' selected':''}>🧩 Customizadas de outros usuários</option></select>
+   <select id="p3k" aria-label="Tipo">${kindOpts()}</select><button class="b" data-p3="new">➕ Criar</button></div>
+   <p class="hint">Aparecem as peças do acervo, as peças customizadas que os usuários compartilharam no catálogo público e as suas (inclusive as privadas, que só você vê).</p><p id="p3m" class="hint"></p><div class="pgrid" id="p3g"><p class="hint">Carregando…</p></div><div class="bar"><button class="b g" id="p3more" data-p3="more" hidden>Mostrar mais</button></div>`;applyLang(pp)}
+  try{const rows=await api(`/api/parts?scope=${scope}&q=${encodeURIComponent(q)}&kind=${kindF}&limit=60&offset=${off}`),g=$('#p3g',pp);if(!g)return;
+   if(!more)g.innerHTML='';g.insertAdjacentHTML('beforeend',rows.map(card).join('')||(more?'':`<p class="hint">Nenhuma peça encontrada${q?` para “<span class="no-tr">${esc(q)}</span>”`:''}.</p>`));
+   off+=rows.length;$('#p3more',pp).hidden=rows.length<60;applyLang(g);thumbs(g,rows)}
+  catch(x){const g=$('#p3g',pp);if(g)g.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}}
+ /* ---------- minhas peças customizadas: revisar o que é privado e o que está compartilhado ---------- */
+ async function mine(){if(!LS.get('token'))return needLogin();
+  pp.innerHTML=`<div id="p3sum" class="note"><p class="hint">Carregando…</p></div><div class="bar"><input id="p3q" placeholder="🔎 Buscar nas minhas peças…" value="${esc(q)}" style="flex:1;min-width:160px">
+   <select id="p3f" aria-label="Situação"><option value="">Todas as minhas</option><option value="public"${mineF==='public'?' selected':''}>🌐 Compartilhadas no catálogo público</option><option value="private"${mineF==='private'?' selected':''}>🔒 Privadas</option><option value="removed"${mineF==='removed'?' selected':''}>⛔ Retiradas pela moderação</option></select><button class="b" data-p3="new">➕ Criar</button></div>
+   <p id="p3m" class="hint"></p><div class="pgrid" id="p3g"><p class="hint">Carregando…</p></div>`;applyLang(pp);
+  try{const [sm,rows]=await Promise.all([api('/api/parts/summary'),api(`/api/parts?scope=mine&q=${encodeURIComponent(q)}&limit=200`)]),g=$('#p3g',pp);if(!g)return;
+   $('#p3sum',pp).innerHTML=`<b>Você tem ${sm.total} peça(s) customizada(s)</b>: 🌐 ${sm.shared} compartilhada(s) no catálogo público · 🔒 ${sm.private} privada(s)${sm.removed?` · ⛔ ${sm.removed} retirada(s)`:''}.
+    <p class="hint">Só as compartilhadas aparecem para todos, na categoria 🧩 Peças customizadas da comunidade (${sm.community} no total). Abra uma peça para revisar, ajustar, compartilhar ou tornar privada.</p>`;
+   const vis=rows.filter(p=>!mineF||(mineF==='removed'?p.removed:!p.removed&&p.visibility===mineF));
+   g.innerHTML=vis.length?vis.map(card).join(''):`<p class="hint">${rows.length?'Nenhuma peça com esse filtro.':'Você ainda não criou peças. Use ➕ Criar peça.'}</p>`;applyLang($('#p3sum',pp));applyLang(g);thumbs(g,vis)}
   catch(x){const g=$('#p3g',pp);if(g)g.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}}
  async function detail(id){kill();pp.innerHTML='<p class="hint">Carregando peça…</p>';
   try{const p=await api('/api/parts/'+id);T=await P3.tris(p);const inf=P3.info(T),k=KINDS[p.kind]||['🧩',p.kind];
@@ -87,7 +102,7 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
      ${p.descr?`<p class="no-tr">${esc(p.descr)}</p>`:''}${p.removed?`<p class="note" style="border-color:#c0392b">⛔ Retirada da base pública por moderação${p.takedown_reason?': <span class="no-tr">'+esc(p.takedown_reason)+'</span>':''}. Só você a vê.</p>`:''}<p class="no-tr hint">📏 ${P3.fmt(inf.size)} · ⚖️ ≈ ${inf.grams} g de PLA (20% de preenchimento)</p>
      <div class="bar"><button class="b k" data-p3="stl">⬇️ Baixar STL</button><button class="b" data-p3="order">🖨️ Pedir impressão</button>
       ${p.kind!=='stl'?'<button class="b g" data-p3="tweak">🛠️ Ajustar e salvar cópia</button>':''}
-      ${p.mine?`<button class="b g" data-p3="vis">${p.visibility==='public'?'🔒 Tornar privada':'🌐 Publicar na base'}</button><button class="b" style="background:#c0392b" data-p3="del">🗑 Excluir</button>`:''}</div>
+      ${p.mine?`<button class="b g" data-p3="vis">${p.visibility==='public'?'🔒 Tornar privada':'🌐 Compartilhar no catálogo público'}</button><button class="b" style="background:#c0392b" data-p3="del">🗑 Excluir</button>`:''}</div>
      <p id="p3m" class="hint"></p></div></div>`;
    v3=V3D.mount($('canvas',pp),T,{color:'#c8c2b4'});C={detail:p};applyLang(pp)}
   catch(x){pp.innerHTML=`<div class="bar"><button class="b" data-p3="back">◀ Voltar</button></div><p>⚠ ${esc(ERR.msg(x))}</p>`;applyLang(pp)}}
@@ -114,7 +129,7 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
     ${k==='plate'?`<h4 style="margin:8px 0 2px">Furos passantes <span class="hint">(centro medido do canto inferior esquerdo)</span></h4><div id="p3h"></div><button class="b g" data-p3="hole">➕ Furo</button>`:''}
     <label class="fld"><span>Nome</span><input id="p3n" maxlength="60" class="no-tr" value="${esc(C.name)}"></label>
     <label class="fld"><span>Descrição</span><textarea id="p3d" rows="2" maxlength="600" class="no-tr">${esc(C.descr)}</textarea></label>
-    <label class="fld"><span>Quem vê</span><select id="p3v"><option value="private">🔒 Só eu (e o impressor dos meus pedidos)</option><option value="public"${C.vis==='public'?' selected':''}>🌐 Base pública (perfil maker)</option></select></label>
+    <label class="fld"><span>Quem vê</span><select id="p3v"><option value="private">🔒 Só eu (e o impressor dos meus pedidos)</option><option value="public"${C.vis==='public'?' selected':''}>🌐 Compartilhar no catálogo público (todos os usuários)</option></select></label>
     <div class="bar"><button class="b k" data-p3="save">💾 Salvar na base</button><button class="b g" data-p3="dl">⬇️ STL</button>${k==='cartoon'?'<button class="b g" data-p3="layers">🎨 STL por cor (.zip)</button>':''}</div><p id="p3m" class="hint"></p></div></div>`;
   v3=V3D.mount($('canvas',pp),[],{color:'#c8c2b4'});holes();applyLang(pp);
   if(photo&&C.processed)showImg();rebuild(0)}
@@ -161,7 +176,8 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
    if(d.hx!=null){C.params.holes.splice(+d.hx,1);holes();return rebuild()}
    switch(d.p3){
     case 'new':return setTab('new');
-    case 'back':return list();
+    case 'back':return tab==='mine'?mine():list();
+    case 'more':return list(true);
     case 'kinds':kill();return creator();
     case 'hole':{const p=MESH.cleanParams('plate',C.params);C.params.holes.push({x:+(p.w/2).toFixed(1),y:+(p.d/2).toFixed(1),d:3});holes();return rebuild()}
     case 'photo':{const f=await P3.pick('image/*');if(!f)return;C.src=await P3.img(await P3.readURL(f));if(!C.name)C.name=f.name.replace(/\.[^.]+$/,'').slice(0,60);$('#p3n',pp).value=C.name;return process()}
@@ -178,8 +194,9 @@ function partsMod(el){let tab='base',scope='public',q='',v3=null,C=null,timer=0,
     case 'vis':if(C.detail.visibility!=='public'&&!await UGC.ok('publicar'))return;await api('/api/parts/'+C.detail.id,{method:'PATCH',body:JSON.stringify({visibility:C.detail.visibility==='public'?'private':'public'})});return detail(C.detail.id);
     case 'del':if(confirm('Excluir esta peça da base?')){await api('/api/parts/'+C.detail.id,{method:'DELETE'});scope='mine';return setTab('base')}return}
   }catch(x){msg('⚠ '+ERR.msg(x))}};
- pp.addEventListener('change',e=>{if(e.target.id==='p3s'){scope=e.target.value;list()}});
- pp.addEventListener('keydown',e=>{if(e.target.id==='p3q'&&e.key==='Enter'){q=e.target.value.trim();list()}});
+ pp.addEventListener('change',e=>{const t=e.target;if(t.id==='p3s'){scope=t.value;list()}if(t.id==='p3k'){kindF=t.value;list()}if(t.id==='p3f'){mineF=t.value;mine()}});
+ pp.addEventListener('keydown',e=>{if(e.target.id==='p3q'&&e.key==='Enter'){q=e.target.value.trim();tab==='mine'?mine():list()}});
+ pp.addEventListener('input',e=>{if(e.target.id!=='p3q')return;clearTimeout(timer);timer=setTimeout(()=>{q=e.target.value.trim();const at=e.target.selectionStart;(tab==='mine'?mine():list()).then(()=>{const i=$('#p3q',pp);if(i){i.focus();try{i.setSelectionRange(at,at)}catch{}}})},450)});
  el.__detail=id=>{setTab('base');detail(id)};
  // vindos do 📸 Importar por imagem: abre o criador já com a foto, ou lê as medidas da foto com a IA
  el.__seed=seed=>{setTab('new');kill();creator(seed);if(seed.src)process()};
@@ -363,7 +380,7 @@ const NET=(()=>{let el=null,tab='map',L=null,map=null,leaflet=null;
  /* ---------- meu cadastro (maker / impressor) ---------- */
  async function meTab(np){np.innerHTML='<p class="hint">Carregando…</p>';let M;try{M=await api('/api/maker/me')}catch(x){np.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`;return}
   const D={retirada:'🏠 Retirada no local',entrega:'🛵 Entrega em mãos',correio:'📮 Correio'};
-  np.innerHTML=`<label class="ck"><input type="checkbox" id="mk"${M.is_maker?' checked':''}> <b>🧑‍🎨 Sou maker</b> <span class="hint">: publico peças na base pública</span></label>
+  np.innerHTML=`<label class="ck"><input type="checkbox" id="mk"${M.is_maker?' checked':''}> <b>🧑‍🎨 Sou maker</b> <span class="hint">: apareço como criador(a) de peças na Rede 3D</span></label>
    <label class="ck"><input type="checkbox" id="mp"${M.is_printer?' checked':''}> <b>🖨️ Tenho impressora 3D</b> <span class="hint">: recebo pedidos de impressão</span></label>
    <div id="mpx"${M.is_printer?'':' hidden'}>
     <label class="ck"><input type="checkbox" id="ma"${M.accepting?' checked':''}> Aceitando pedidos agora</label>

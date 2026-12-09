@@ -84,7 +84,9 @@ function mod(el){
  /* ---------- edição ---------- */
  const snap=()=>S.items.map(({p,n,c,x,y,z,r,m})=>({p,n,c,x,y,z,r,m}));
  const push=()=>{S.hist.push(JSON.stringify(snap()));if(S.hist.length>60)S.hist.shift()};
- async function withMesh(o){if(!o.m){try{o.m=(await CAT.models([o.p]))[o.p]}catch{}}o._m=CAT.proxy(o.m);return o}
+ async function withMesh(o){const cp=CAT.cpId(o.p);
+  if(cp){try{o._m=await CAT.custom(cp);return o}catch{o._m=CAT.proxy(null);return o}} // peça customizada (Estúdio Paramétrico)
+  if(!o.m){try{o.m=(await CAT.models([o.p]))[o.p]}catch{}}o._m=CAT.proxy(o.m);return o}
  async function load(items){S.items=[];S.sel=null;const out=items.slice(0,3000).map(d=>({...d,id:S.seq++})),need=out.filter(it=>!it.m).map(it=>it.p);
   if(need.length){try{const ms=await CAT.models(need);out.forEach(it=>{if(!it.m)it.m=ms[it.p]})}catch{}}
   await Promise.all(out.map(withMesh));S.items=out.map(bake);req()}
@@ -153,13 +155,19 @@ function mod(el){
  /* ---------- paleta por grupos ---------- */
  const fams=$('#bfam',el),cats=$('#bcats',el),grid=$('#bparts',el),more=$('#bmore',el);let groups=[];
  async function loadGroups(){try{groups=await api('/api/catalog/groups')}catch(x){grid.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`;return}
-  fams.innerHTML=`<button role="tab" data-f="" aria-selected="true">⭐ Todas</button>`+groups.map(f=>`<button role="tab" data-f="${f.id}" aria-selected="false"><span class="no-tr">${f.icon}</span> ${esc(f.name)} <span class="hint no-tr">${f.count}</span></button>`).join('');applyLang(fams);parts(true)}
+  fams.innerHTML=`<button role="tab" data-f="" aria-selected="true">⭐ Todas</button><button role="tab" data-f="custom" aria-selected="false">🧩 Peças customizadas</button>`+groups.map(f=>`<button role="tab" data-f="${f.id}" aria-selected="false"><span class="no-tr">${f.icon}</span> ${esc(f.name)} <span class="hint no-tr">${f.count}</span></button>`).join('');applyLang(fams);parts(true)}
  async function parts(reset){if(reset){S.off=0;grid.innerHTML='<p class="hint">Carregando…</p>'}
+  if(S.fam==='custom')return customParts(reset);
   const qs=new URLSearchParams({limit:60,offset:S.off,q:S.q,mine:S.mine});if(S.fam!=null)qs.set('family',S.fam);if(S.cat!=null)qs.set('cat',S.cat);
   try{const rows=await api('/api/catalog/parts?'+qs);if(reset)grid.innerHTML='';
    grid.insertAdjacentHTML('beforeend',rows.map(p=>`<button class="pc${p.model&&!p.model.export3d?' refp':''}" draggable="true" data-part="${esc(p.part_num)}" data-name="${esc(p.name)}" data-model="${esc(JSON.stringify(p.model||null))}" title="${esc(p.name)} (#${esc(p.part_num)}) · arraste para a placa ou clique e depois clique na placa${p.model&&p.model.protected?' · '+esc(CAT.REF_MSG):''}">${CAT.imgTag(p.img,p.name)}<span class="no-tr">${esc(p.name)}</span><small class="no-tr">#${esc(p.part_num)}${p.have?' · tenho '+p.have:''}</small>${p.model&&!p.model.export3d?'<i class="rb" title="Só referência de planejamento: exportação 3D indisponível">🔒</i>':''}</button>`).join('')||(reset?`<p class="hint">${S.mine?'Seu repertório está vazio neste grupo. Adicione peças pelo 📸 Importar por imagem ou pela 📋 lista.':'Nenhuma peça encontrada.'}</p>`:''));
    S.off+=rows.length;more.hidden=rows.length<60}catch(x){grid.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}}
- fams.onclick=e=>{const b=e.target.closest('[data-f]');if(!b)return;$$('[data-f]',fams).forEach(x=>x.setAttribute('aria-selected',x===b));S.fam=b.dataset.f===''?null:+b.dataset.f;S.cat=null;
+ // categoria das peças customizadas: as compartilhadas por todos os usuários no catálogo público e as suas
+ async function customParts(reset){try{const rows=await CAT.customList(S.q,S.off);
+   if(reset)grid.innerHTML='<p class="hint" style="grid-column:1/-1">🧩 Peças criadas no 🛠️ Estúdio Paramétrico: as compartilhadas por todos os usuários e as suas. Para compartilhar uma peça sua, abra-a no Estúdio e escolha “Compartilhar no catálogo público”.</p>';
+   grid.insertAdjacentHTML('beforeend',rows.map(p=>`<button class="pc" draggable="true" data-part="cp:${p.id}" data-name="${esc(p.name)}" data-model="null" title="${esc(p.name)} · ${esc(p.author)} · arraste para a placa ou clique e depois clique na placa">${p.preview?CAT.imgTag(p.preview,p.name):'<span class="no-tr" style="font-size:26px">🧩</span>'}<span class="no-tr">${esc(p.name)}</span><small class="no-tr">${p.official?'⭐ ':''}${esc(p.author)}${p.mine&&p.visibility!=='public'?' · 🔒 privada':''}</small></button>`).join('')||(reset?'<p class="hint">Nenhuma peça customizada encontrada.</p>':''));
+   applyLang(grid);S.off+=rows.length;more.hidden=rows.length<60}catch(x){grid.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}}
+ fams.onclick=e=>{const b=e.target.closest('[data-f]');if(!b)return;$$('[data-f]',fams).forEach(x=>x.setAttribute('aria-selected',x===b));S.fam=b.dataset.f===''?null:b.dataset.f==='custom'?'custom':+b.dataset.f;S.cat=null;
   const f=groups.find(x=>x.id===S.fam);cats.innerHTML=f&&f.categories.length>1?f.categories.map(c=>`<button data-k="${c.id}" class="no-tr">${esc(c.name)} <span class="hint">${c.count}</span></button>`).join(''):'';parts(true)};
  cats.onclick=e=>{const b=e.target.closest('[data-k]');if(!b)return;const on=b.classList.toggle('on');$$('[data-k]',cats).forEach(x=>x!==b&&x.classList.remove('on'));S.cat=on?+b.dataset.k:null;parts(true)};
  grid.onclick=e=>{const c=e.target.closest('[data-part]');if(!c)return;$$('.pc.on',grid).forEach(x=>x.classList.remove('on'));c.classList.add('on');arm(c.dataset.part,c.dataset.name,modelOf(c))};
@@ -188,15 +196,20 @@ function mod(el){
  const bom=()=>{const m=new Map();for(const it of S.items){const k=it.p+'|'+it.c;const r=m.get(k)||{p:it.p,n:it.n,c:it.c,q:0};r.q++;m.set(k,r)}return[...m.values()].sort((a,b)=>b.q-a.q)};
  async function bomDlg(){const rows=bom();let inv=[];try{inv=await api('/api/inventory')}catch{}const have=new Map(inv.map(r=>[r.part_num+'|'+r.color_id,r.qty]));const cs=await CAT.colors().catch(()=>[]),cn=id=>cs.find(c=>c.id===id)?.name||id;
   const m=P3.modal(`<h2>📋 Lista de peças <span class="hint no-tr">(${S.items.length})</span></h2>${rows.length?`<table class="tx"><thead><tr><th></th><th>Peça</th><th>Cor</th><th>Precisa</th><th>Tem</th><th></th></tr></thead><tbody>${rows.map(r=>{const h=have.get(r.p+'|'+r.c)||0;
-    return`<tr><td><span class="sw" style="background:${CAT.rgb(r.c)}"></span></td><td class="no-tr">${esc(r.n||r.p)} <span class="hint">#${esc(r.p)}</span></td><td class="no-tr">${esc(cn(r.c))}</td><td class="no-tr">${r.q}</td><td class="no-tr ${h>=r.q?'pos':'neg'}">${h}</td>
-    <td class="no-tr"><a href="https://www.bricklink.com/v2/catalog/catalogitem.page?P=${encodeURIComponent(r.p)}" target="_blank" rel="noopener">BrickLink</a> · <a href="https://www.brickowl.com/search/catalog?query=${encodeURIComponent(r.p)}" target="_blank" rel="noopener">BrickOwl</a> · <a href="https://rebrickable.com/parts/${encodeURIComponent(r.p)}/" target="_blank" rel="noopener">Rebrickable</a></td></tr>`}).join('')}</tbody></table>
+    return`<tr><td><span class="sw" style="background:${CAT.rgb(r.c)}"></span></td><td class="no-tr">${esc(r.n||r.p)} <span class="hint">${CAT.cpId(r.p)?'🧩 customizada':'#'+esc(r.p)}</span></td><td class="no-tr">${esc(cn(r.c))}</td><td class="no-tr">${r.q}</td><td class="no-tr ${h>=r.q?'pos':'neg'}">${h}</td>
+    <td class="no-tr">${CAT.cpId(r.p)?`<span class="hint">Estúdio Paramétrico</span>`:`<a href="https://www.bricklink.com/v2/catalog/catalogitem.page?P=${encodeURIComponent(r.p)}" target="_blank" rel="noopener">BrickLink</a> · <a href="https://www.brickowl.com/search/catalog?query=${encodeURIComponent(r.p)}" target="_blank" rel="noopener">BrickOwl</a> · <a href="https://rebrickable.com/parts/${encodeURIComponent(r.p)}/" target="_blank" rel="noopener">Rebrickable</a>`}</td></tr>`}).join('')}</tbody></table>
    <div class="bar"><button class="b g" data-x2="csv">⬇️ CSV (Rebrickable)</button><button class="b g" data-x2="inv">📦 Adicionar ao meu repertório</button></div>`:'<p class="hint">A placa está vazia.</p>'}`);
   m.el.addEventListener('click',async e=>{const b=e.target.closest('[data-x2]');if(!b)return;if(b.dataset.x2==='csv')return exportCSV();
-   b.disabled=true;try{for(const r of rows)await api('/api/inventory',{method:'POST',body:JSON.stringify({part_num:r.p,color_id:r.c,qty:r.q})});toast('Peças adicionadas ao repertório.')}catch(x){toast(ERR.msg(x))}finally{b.disabled=false}})}
+   b.disabled=true;try{for(const r of rows.filter(r=>!CAT.cpId(r.p)))await api('/api/inventory',{method:'POST',body:JSON.stringify({part_num:r.p,color_id:r.c,qty:r.q})});toast('Peças adicionadas ao repertório.')}catch(x){toast(ERR.msg(x))}finally{b.disabled=false}})}
  const fname=()=>P3.slug($('#bname',el).value);
- function exportCSV(){BM.download(new Blob(['Part,Color,Quantity\n'+bom().map(r=>`${r.p},${r.c},${r.q}`).join('\n')+'\n'],{type:'text/csv'}),fname()+'.csv','text/csv')}
+ function exportCSV(){BM.download(new Blob(['Part,Color,Quantity\n'+bom().filter(r=>!CAT.cpId(r.p)).map(r=>`${r.p},${r.c},${r.q}`).join('\n')+'\n'],{type:'text/csv'}),fname()+'.csv','text/csv')}
+ // peça customizada pesada: a montagem mostra uma caixa, mas o STL leva a malha completa na mesma posição
+ async function fullCustom(it){const part=await api('/api/parts/'+CAT.cpId(it.p)),raw=await P3.tris(part),b=MESH.bounds(raw),m=it._m,[fw,fl]=foot(m,it.r),
+  cx=(it.x+fw/2)*P,cy=(it.y+fl/2)*P,o=[(b.lo[0]+b.hi[0])/2,(b.lo[1]+b.hi[1])/2,b.lo[2]],[ca,sa]=[[1,0],[0,1],[-1,0],[0,-1]][it.r&3];
+  return raw.map(t=>t.map(([x,y,z])=>{x-=o[0];y-=o[1];return[cx+ca*x-sa*y,cy+sa*x+ca*y,it.z+z-o[2]]}))}
  // STL só das Peças Compatíveis (motor paramétrico); volumes de referência ficam de fora
- async function exportSTL(){const T=[],skip=S.items.filter(it=>it._m.ref).length;for(const it of S.items){if(it._m.ref)continue;const V=it._v;for(let i=0;i<V.length;i+=9)T.push([[V[i],V[i+1],V[i+2]],[V[i+3],V[i+4],V[i+5]],[V[i+6],V[i+7],V[i+8]]])}
+ async function exportSTL(){const T=[],skip=S.items.filter(it=>it._m.ref).length;for(const it of S.items){if(it._m.ref)continue;
+  if(it._m.simple){T.push(...await fullCustom(it));continue}const V=it._v;for(let i=0;i<V.length;i+=9)T.push([[V[i],V[i+1],V[i+2]],[V[i+3],V[i+4],V[i+5]],[V[i+6],V[i+7],V[i+8]]])}
   if(!T.length)return toast(skip?'Só há peças de referência visual: exportação 3D indisponível.':'A placa está vazia.');
   if(!await UGC.ok('exportar'))return;BM.download(BM.stlBin(T),fname()+'.stl','model/stl');if(skip)toast(`${skip} peça(s) de referência visual ficaram fora do STL.`)}
  function expDlg(){const m=P3.modal(`<h2>⬇️ Exportar planejamento</h2><div class="bar"><button class="b g" data-e="csv">📋 Lista de peças (CSV)</button><button class="b g" data-e="stl">🖨️ STL das Peças Compatíveis</button></div>

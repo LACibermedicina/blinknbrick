@@ -426,8 +426,6 @@ async def part_add(b: PartIn, c=Depends(core.need("builder"))):
         raise HTTPException(400, "Tipo de peça inválido")
     if b.visibility not in ("private", "public"):
         raise HTTPException(400, "Visibilidade inválida")
-    if b.visibility == "public" and not await _is_maker(uid):
-        raise HTTPException(403, "Para publicar na base de peças, ative o perfil de maker (Rede 3D → Meu cadastro)")
     # trava de categorias protegidas: um bloco gerado a partir de referência do catálogo não pode vir de item protegido
     ref = str(b.params.get("ref", ""))[:40]
     if ref and await catalog.is_protected(ref):
@@ -485,16 +483,31 @@ def part_row(r, uid: int, full=False) -> dict:
 
 
 @router.get("/parts")
-async def parts_list(scope: str = "public", q: str = "", kind: str = "", c=Depends(core.need("builder"))):
+async def parts_list(scope: str = "all", q: str = "", kind: str = "", limit: int = 80, offset: int = 0, c=Depends(core.need("builder"))):
+    """all: tudo o que posso usar (acervo, compartilhadas por todos e as minhas, inclusive privadas);
+    public: só as compartilhadas (catálogo público); community: compartilhadas por usuários (sem o acervo); mine: só as minhas."""
     uid = uid_of(c)
-    where = {"public": f"p.visibility='public' AND {LIVE} AND $1::int IS NOT NULL", "mine": "p.owner_id=$1"}.get(scope)
+    where = {"all": f"(p.owner_id=$1 OR (p.visibility='public' AND {LIVE}))",
+             "public": f"p.visibility='public' AND {LIVE} AND $1::int IS NOT NULL",
+             "community": f"p.visibility='public' AND p.owner_id IS NOT NULL AND {LIVE} AND $1::int IS NOT NULL",
+             "mine": "p.owner_id=$1"}.get(scope)
     if where is None or (kind and kind not in PART_KINDS):
         raise HTTPException(400, "Filtro inválido")
-    args = [uid, f"%{q.strip()[:60]}%", kind]
+    args = [uid, f"%{q.strip()[:60]}%", kind, max(1, min(limit, 200)), max(0, offset)]
     rows = await pool().fetch(
         f"SELECT {PART_COLS} FROM parts p WHERE {where} AND (p.name ILIKE $2 OR p.descr ILIKE $2) "
-        "AND ($3='' OR p.kind=$3) ORDER BY (p.sys_key IS NULL), p.created_at DESC LIMIT 80", *args)
+        "AND ($3='' OR p.kind=$3) ORDER BY (p.sys_key IS NULL), p.created_at DESC LIMIT $4 OFFSET $5", *args)
     return [part_row(r, uid) for r in rows]
+
+
+@router.get("/parts/summary")  # números das minhas peças (para revisar o que está compartilhado)
+async def parts_summary(c=Depends(core.need("builder"))):
+    r = await pool().fetchrow(
+        "SELECT count(*) AS total, count(*) FILTER (WHERE visibility='public' AND NOT dmca_takedown_flag AND moderation_status<>'removed') AS shared, "
+        "count(*) FILTER (WHERE visibility='private') AS private, count(*) FILTER (WHERE dmca_takedown_flag OR moderation_status='removed') AS removed "
+        "FROM parts WHERE owner_id=$1", uid_of(c))
+    community = await pool().fetchval(f"SELECT count(*) FROM parts p WHERE p.visibility='public' AND p.owner_id IS NOT NULL AND {LIVE}")
+    return {**dict(r), "community": community}
 
 
 async def _part(pid: int, uid: int, cols: str):
@@ -524,8 +537,6 @@ async def part_patch(pid: int, b: PartPatch, c=Depends(core.need("builder"))):
     uid = uid_of(c)
     if b.visibility not in (None, "private", "public"):
         raise HTTPException(400, "Visibilidade inválida")
-    if b.visibility == "public" and not await _is_maker(uid):
-        raise HTTPException(403, "Para publicar na base de peças, ative o perfil de maker")
     r = await pool().execute(
         "UPDATE parts SET name=COALESCE($3,name),descr=COALESCE($4,descr),visibility=COALESCE($5,visibility),updated_at=now() "
         "WHERE id=$1 AND owner_id=$2", pid, uid, core.txt(b.name, 60) if b.name else None,

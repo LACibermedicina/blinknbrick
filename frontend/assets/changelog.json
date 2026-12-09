@@ -1,5 +1,18 @@
 [
  {
+  "version": "0.8.0-alpha",
+  "date": "2026-12-08",
+  "title": "Peças customizadas para todos e atalhos de interface",
+  "items": [
+   "🛠️ Estúdio Paramétrico: 🔎 Todas as peças busca em tudo o que você pode usar (acervo, peças compartilhadas pelos usuários e as suas), com filtro por tipo e “Mostrar mais”.",
+   "🙋 Minhas peças customizadas: revise todas as suas peças, veja quantas estão compartilhadas, privadas ou retiradas, e filtre por situação.",
+   "Na hora de salvar, qualquer usuário escolhe: 🔒 só para mim ou 🌐 compartilhar no catálogo público. Só as compartilhadas aparecem para os outros usuários (com moderação).",
+   "Nova categoria 🧩 Peças customizadas no 🗺️ Planejamento Virtual e na Mesa de Montagem (busca e caixa 🧩 Comunidade). Peças muito detalhadas aparecem como uma caixa do mesmo tamanho na montagem, mas o STL sai completo.",
+   "☰ na barra superior mostra ou oculta a barra lateral.",
+   "Duplo clique fora da conversa com o Brick fecha a conversa; duplo clique no ícone do dock ou da barra lateral fecha a janela daquele módulo."
+  ]
+ },
+ {
   "version": "0.7.0-alpha",
   "date": "2026-12-08",
   "title": "Mesa de Montagem 3D e Rede 3D mais confiável",

@@ -28,6 +28,10 @@ const BINS=[
  ['🏛️','Altos e longos',[gen(1,1,9,'studs'),gen(1,2,6,'studs'),gen(2,2,6,'studs'),gen(1,8,3,'studs'),gen(2,10,3,'studs'),gen(4,6,1,'studs'),gen(1,10,1,'studs')]]];
 
 const meshes=new Map();
+async function cpMesh(p){const id=CAT.cpId(p);if(!id)return null;const k='cp'+id;if(meshes.has(k))return meshes.get(k);const c=await CAT.custom(id);let out=c;
+ if(c.tris.length>900){const w=c.w*P-.2,l=c.l*P-.2,b=lpBox(w,l,c.h);out={...c,tris:b,simple:true}}meshes.set(k,out);return out}
+function lpBox(w,l,h){const x0=-w/2,y0=-l/2,v=(i,j,k)=>[i?x0+w:x0,j?y0+l:y0,k?h:0],q=(a,b,c,d)=>[[a,b,c],[a,c,d]];
+ return[...q(v(0,0,0),v(0,1,0),v(1,1,0),v(1,0,0)),...q(v(0,0,1),v(1,0,1),v(1,1,1),v(0,1,1)),...q(v(0,0,0),v(1,0,0),v(1,0,1),v(0,0,1)),...q(v(0,1,0),v(0,1,1),v(1,1,1),v(1,1,0)),...q(v(0,0,0),v(0,0,1),v(0,1,1),v(0,1,0)),...q(v(1,0,0),v(1,1,0),v(1,1,1),v(1,0,1))]}
 function lp(m){const gx=m.gridX|0||1,gy=m.gridY|0||1,hu=m.heightUnits|0||3,iface=m.interfaceType==='slope45'&&gy>=2?'slope45':m.interfaceType==='smooth'?'smooth':m.interfaceType==='reference'?'ref':'studs',
   k=[gx,gy,hu,iface].join('|');if(meshes.has(k))return meshes.get(k);
  const w=gx*P-.2,l=gy*P-.2,h=hu*U,x0=-w/2,y0=-l/2,T=[];
@@ -77,7 +81,16 @@ function fillBin(b,list,n,colorOf){b.parts=list;b.heap=[];const ix0=b.x0+5,iy0=b
 const pickW=list=>{let s=list.reduce((a,x)=>a+x.qty,0)*Math.random();for(const x of list)if((s-=x.qty)<=0)return x;return list[list.length-1]};
 function makeBins(){const wdt=136,gap=14,tot=BINS.length*wdt+(BINS.length-1)*gap;bins=BINS.map(([icon,name,list],i)=>{const x0=-tot/2+i*(wdt+gap);
   const b={icon,name,x0,x1:x0+wdt,y0:152,y1:248,col:['#2d7ff9','#e74c3c','#f1c40f','#27ae60','#8e44ad'][i%5]};fillBin(b,list,15);return b});
- bins.push({icon:'✨',name:'Sugestões',sug:true,x0:200,x1:330,y0:-120,y1:-10,col:'#ff8c1a',parts:[],heap:[]})}
+ bins.push({icon:'✨',name:'Sugestões',sug:true,x0:200,x1:330,y0:-120,y1:-10,col:'#ff8c1a',parts:[],heap:[]});
+ bins.push({icon:'🧩',name:'Comunidade',com:true,x0:-330,x1:-200,y0:-120,y1:-10,col:'#16a085',parts:[],heap:[]});fillCommunity()}
+// peças customizadas compartilhadas pelos usuários (e as suas): uma amostra na caixa 🧩
+async function fillCommunity(){const b=bins.find(x=>x.com);if(!b||!LS.get('token'))return;
+ try{const rows=(await CAT.customList('',0)).slice(0,24),parts=[];
+  for(const r of rows){try{const m=await cpMesh('cp:'+r.id);if(m.w*P<=b.x1-b.x0-10&&m.l*P<=b.y1-b.y0-10)parts.push({p:'cp:'+r.id,n:'🧩 '+r.name,m:null,_cm:m})}catch{}if(parts.length>=10)break}
+  if(!parts.length)return;b.parts=parts;b.heap=[];const ix0=b.x0+5,iy0=b.y0+5,ix1=b.x1-5,iy1=b.y1-5;
+  for(let t=0;t<40&&b.heap.length<12;t++){const it=pickr(parts),m=it._cm,r=Math.random()*4|0,fw=(r%2?m.l:m.w)*P,fl=(r%2?m.w:m.l)*P;if(fw>ix1-ix0||fl>iy1-iy0)continue;
+   const cx=rnd(ix0+fw/2,ix1-fw/2),cy=rnd(iy0+fl/2,iy1-fl/2);let z=0;for(const h of b.heap)if(Math.abs(h.cx-cx)<(fw+h.fw)/2&&Math.abs(h.cy-cy)<(fl+h.fl)/2)z=Math.max(z,h.z+h.m.h);if(z+m.h>WALL*1.4)continue;
+   const o=place(m,cx,cy,z,r);b.heap.push({part:it,c:pickr(COLORS),cx,cy,z,fw,fl,m,_v:o.V,_n:o.N,bin:b})}req()}catch{}}
 // paredes da caixa em pedaços menores (a ordem de pintura erra menos com as peças de dentro)
 function binTris(b){const out=[],z1=WALL,sx=4,sz=2,seg=(a,c,n)=>Array.from({length:n+1},(_,i)=>a+(c-a)*i/n);
  const wall=(xa,ya,xb,yb)=>{const xs=seg(xa,xb,sx),ys=seg(ya,yb,sx),zs=seg(0,z1,sz);for(let i=0;i<sx;i++)for(let k=0;k<sz;k++){
@@ -134,12 +147,12 @@ function draw(){raf=0;if(!on)return;const w=Math.max(50,root.clientWidth),h=Math
   const nn=nrm(cr(sub(t[1],t[0]),sub(t[2],t[0])));
   // fundo e paredes de trás antes do conteúdo; paredes da frente depois (o pintor não mistura as duas)
   D[k]=!o?z+3*300:(o[0]*(e[0]-o[2])+o[1]*(e[1]-o[3])>0?z-3*90:z+3*90);K[k]=Math.abs(dot(nn,L));src[k]=b;col[k]=!o?mix(b.col,'#000000',.35):(hovBin()===b?mix(b.col,'#ffffff',.25):b.col);idx.push(k);k++}
- for(const o of list){const V=o._v,N=o._n,m=V.length/9,hex0=CAT.rgb(o.c),sel=o===S.sel,gh=o===S.ghost,hov=S.hover===o;
+ for(const o of list){const V=o._v,N=o._n,m=V.length/9,nc=o._m&&o._m.noCull,hex0=CAT.rgb(o.c),sel=o===S.sel,gh=o===S.ghost,hov=S.hover===o;
   const hex=gh&&o.bad?'#e74c3c':sel?mix(hex0,'#3b82f6',.45):hov?mix(hex0,'#ffffff',.3):hex0;
   for(let i=0;i<m;i++){const cx=(V[i*9]+V[i*9+3]+V[i*9+6])/3-e[0],cy=(V[i*9+1]+V[i*9+4]+V[i*9+7])/3-e[1],cz=(V[i*9+2]+V[i*9+5]+V[i*9+8])/3-e[2];
-   if(N[i*3]*cx+N[i*3+1]*cy+N[i*3+2]*cz>0)continue; // face de trás
+   if(!nc&&N[i*3]*cx+N[i*3+1]*cy+N[i*3+2]*cz>0)continue; // face de trás
    let z=0,bad=false;for(let j=0;j<3;j++){const p=proj(V[i*9+j*3],V[i*9+j*3+1],V[i*9+j*3+2]);if(p[2]<NEAR)bad=true;SX[k*6+j*2]=p[0];SX[k*6+j*2+1]=p[1];z+=p[2]}if(bad)continue;
-   D[k]=z;K[k]=Math.max(0,N[i*3]*L[0]+N[i*3+1]*L[1]+N[i*3+2]*L[2]);src[k]=o;col[k]=hex;idx.push(k);k++}}
+   D[k]=z;K[k]=nc?Math.abs(N[i*3]*L[0]+N[i*3+1]*L[1]+N[i*3+2]*L[2]):Math.max(0,N[i*3]*L[0]+N[i*3+1]*L[1]+N[i*3+2]*L[2]);src[k]=o;col[k]=hex;idx.push(k);k++}}
  idx.sort((a,b)=>D[b]-D[a]);picks={SX,idx,src};g.lineWidth=.6*d;
  for(const t of idx){const o=src[t],gh=o===S.ghost,a=gh?.55:(o.c!=null&&CAT.isTrans(o.c))?.6:1;
   g.fillStyle=shade(col[t],K[t],a);g.strokeStyle=a<1?'transparent':g.fillStyle;g.beginPath();g.moveTo(SX[t*6],SX[t*6+1]);g.lineTo(SX[t*6+2],SX[t*6+3]);g.lineTo(SX[t*6+4],SX[t*6+5]);g.closePath();g.fill();if(a===1)g.stroke()}
@@ -160,7 +173,9 @@ const kindOf=h=>!h?null:h.part?'heap':h.heap?'bin':'item';
 /* ---------- edição ---------- */
 const snap=()=>S.items.map(({p,n,c,x,y,z,r,m})=>({p,n,c,x,y,z,r,m}));
 const push=()=>{S.hist.push(JSON.stringify(snap()));if(S.hist.length>60)S.hist.shift();S.dirty=true};
-function load(items){S.items=(items||[]).slice(0,3000).filter(d=>d&&d.m).map(d=>bake({...d,id:S.seq++}));S.sel=null;req()}
+function load(items){const ok=(items||[]).slice(0,3000).filter(d=>d&&(d.m||CAT.cpId(d.p)));S.items=ok.filter(d=>d.m).map(d=>bake({...d,id:S.seq++}));S.sel=null;req();
+ // peças customizadas chegam depois (a malha vem do Estúdio Paramétrico)
+ for(const d of ok.filter(d=>!d.m))cpMesh(d.p).then(m=>{S.items.push(bake({...d,id:S.seq++,_m:m}));restack();req()}).catch(()=>{})}
 function add(o){push();const it=bake({p:o.p,n:o.n,c:o.c,x:o.x,y:o.y,z:o.z,r:o.r,m:o.m,id:S.seq++,_m:o._m});S.items.push(it);S.sel=it;req();return it}
 function del(it){if(!it)return;push();S.items=S.items.filter(x=>x!==it);if(S.sel===it)S.sel=null;restack();req()}
 function restack(){const by=[...S.items].sort((a,b)=>a.z-b.z),done=[];for(const it of by){it.z=topAt(it.x,it.y,foot(it._m,it.r),it,done);done.push(it);bake(it)}}
@@ -169,7 +184,8 @@ function rotate(){if(S.ghost&&S.armed){S.ghost.r=(S.ghost.r+1)%4;if(S.last)place
  it.z=topAt(it.x,it.y,f,it);bake(it);restack();req()}
 function nudge(dx,dy){const it=S.sel;if(!it)return;push();const f=foot(it._m,it.r);it.x=Math.max(0,Math.min(G-f[0],it.x+dx));it.y=Math.max(0,Math.min(G-f[1],it.y+dy));it.z=topAt(it.x,it.y,f,it);bake(it);restack();req()}
 function undo(){const h=S.hist.pop();if(h==null)return toast('Nada para desfazer.');load(JSON.parse(h))}
-function arm(part,c){const o={p:part.p,n:part.n,m:part.m,c:c??S.color,r:S.ghost?.r||0,x:0,y:0,z:0,_m:lp(part.m),hidden:true};S.armed=o;S.ghost=o;if(c!=null)setColor(c,false);
+async function arm(part,c){let mm;if(CAT.cpId(part.p)){try{mm=await cpMesh(part.p)}catch(x){return toast('⚠ '+ERR.msg(x))}}else mm=lp(part.m);
+ const o={p:part.p,n:part.n,m:part.m||null,c:c??S.color,r:S.ghost?.r||0,x:0,y:0,z:0,_m:mm,hidden:true};S.armed=o;S.ghost=o;if(c!=null)setColor(c,false);
  if(S.last)placeAt(o,...S.last);hint(`Segurando: <b class="no-tr">${esc(part.n)}</b> · clique na placa para colocar (várias vezes) · R gira · Esc solta`);cv.focus();req()}
 function disarm(){S.armed=null;S.ghost=null;hint();req()}
 function setColor(c,apply=true){S.color=c;$$('.ms-sw [data-c]',root).forEach(b=>b.setAttribute('aria-checked',+b.dataset.c===c));if(apply&&S.sel){push();S.sel.c=c}if(S.ghost)S.ghost.c=c;req()}
@@ -252,7 +268,8 @@ function orbit(dx,dy){S.cam.yaw-=dx*.008;S.cam.pitch=Math.max(.28,Math.min(1.45,
 let tray=[];
 function showTray(title,items,note){tray=items;const t=$('.ms-tray',root);t.hidden=false;$('.ms-tt',t).textContent=title;
  $('.ms-tl',t).innerHTML=(note?`<p class="hint">${note}</p>`:'')+(items.length?items.map((it,i)=>`<button class="ms-pc" data-tp="${i}" title="Clique e depois clique na placa"><span class="sw no-tr" style="background:${CAT.rgb(it.color??S.color)}"></span><span class="no-tr">${esc(it.n)}</span>${it.qty?`<span class="hint no-tr">×${it.qty}</span>`:''}</button>`).join(''):'<p class="hint">Nada encontrado.</p>');applyLang(t)}
-function openBin(b){if(b.sug&&!b.parts.length)return showTray('✨ Sugestões',[],'Descreva o que quer montar (botão ✨ Descrever) e o Brick separa as peças aqui.');
+function openBin(b){if(b.com&&!b.parts.length)return showTray('🧩 Comunidade',[],LS.get('token')?'Ainda não há peças customizadas compartilhadas. Crie no 🛠️ Estúdio Paramétrico e escolha “Compartilhar no catálogo público”.':'Entre na sua conta (🔐) para ver as peças customizadas da comunidade.');
+ if(b.sug&&!b.parts.length)return showTray('✨ Sugestões',[],'Descreva o que quer montar (botão ✨ Descrever) e o Brick separa as peças aqui.');
  showTray(`${b.icon} ${b.sug&&b.title?b.title:b.name}`,b.parts,b.tip?esc(b.tip):'Escolha a peça; a cor é a selecionada na paleta (ou a sugerida).')}
 // "placa 2x4", "rampa 2x3", "tijolo 1 x 6", "liso 2x2"
 function parseLocal(q){const m=/(\d{1,2})\s*[x×]\s*(\d{1,2})/i.exec(q),s=q.toLowerCase();if(!m)return[];const a=Math.min(16,+m[1]),b=Math.min(16,+m[2]),[gx,gy]=[Math.min(a,b),Math.max(a,b)];
@@ -264,8 +281,10 @@ function parseLocal(q){const m=/(\d{1,2})\s*[x×]\s*(\d{1,2})/i.exec(q),s=q.toLo
  if(!out.some(o=>o.m.heightUnits===1))out.push(gen(gx,gy,1,'studs'));return out}
 let sq=0;
 async function search(q){if(!q){$('.ms-tray',root).hidden=true;return}const my=++sq,local=parseLocal(q);let rows=[],note='';
- if(LS.get('token')){try{rows=(await api('/api/catalog/parts?'+new URLSearchParams({q,limit:40}))).filter(r=>r.model&&r.model.export3d&&r.model.interfaceType!=='reference')
-   .map(r=>({p:r.part_num,n:nm(r.model)+' · '+r.name,m:r.model}))}catch(x){note=esc(ERR.msg(x))}}
+ if(LS.get('token')){const [cat,cus]=await Promise.allSettled([api('/api/catalog/parts?'+new URLSearchParams({q,limit:40})),CAT.customList(q,0)]);
+  if(cus.status==='fulfilled')rows.push(...cus.value.slice(0,20).map(r=>({p:'cp:'+r.id,n:'🧩 '+r.name+(r.mine&&r.visibility!=='public'?' (privada)':''),m:null})));
+  if(cat.status==='fulfilled')rows.push(...cat.value.filter(r=>r.model&&r.model.export3d&&r.model.interfaceType!=='reference').map(r=>({p:r.part_num,n:nm(r.model)+' · '+r.name,m:r.model})));
+  else note=esc(ERR.msg(cat.reason))}
  else note='Entre na sua conta (🔐) para buscar no catálogo completo; aqui aparecem as medidas digitadas.';
  if(my!==sq)return;const seen=new Set(),all=[...local,...rows].filter(o=>{const k=o.p;if(seen.has(k))return false;seen.add(k);return true}).slice(0,40);
  showTray(`🔎 ${q}`,all,note||(!local.length&&!rows.length?'Tente uma medida, como “placa 2x4” ou “rampa 2x2”.':''))}
