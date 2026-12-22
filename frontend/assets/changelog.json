@@ -1,5 +1,15 @@
 [
  {
+  "version": "0.8.2-alpha",
+  "date": "2026-12-22",
+  "title": "BrickMaster sem falhas ao abrir projetos e peças custom na mesa",
+  "items": [
+   "BrickMaster: abrir um projeto não dá mais erro quando a biblioteca 3D não carrega ou o aparelho não tem WebGL; entra uma vista 3D reserva, com os mesmos passos, animação, manual e relatório.",
+   "Mesa de Montagem: botão 🧩 Peças custom lista todas as peças customizadas que você pode usar (as suas, inclusive privadas, e as compartilhadas pelos usuários); a caixa 🧩 Peças custom se atualiza com as peças novas.",
+   "Instalação avisa quando as bibliotecas de terceiros não foram baixadas."
+  ]
+ },
+ {
   "version": "0.8.1-alpha",
   "date": "2026-12-22",
   "title": "Correção no chat da Comunidade",

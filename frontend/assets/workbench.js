@@ -82,7 +82,7 @@ const pickW=list=>{let s=list.reduce((a,x)=>a+x.qty,0)*Math.random();for(const x
 function makeBins(){const wdt=136,gap=14,tot=BINS.length*wdt+(BINS.length-1)*gap;bins=BINS.map(([icon,name,list],i)=>{const x0=-tot/2+i*(wdt+gap);
   const b={icon,name,x0,x1:x0+wdt,y0:152,y1:248,col:['#2d7ff9','#e74c3c','#f1c40f','#27ae60','#8e44ad'][i%5]};fillBin(b,list,15);return b});
  bins.push({icon:'✨',name:'Sugestões',sug:true,x0:200,x1:330,y0:-120,y1:-10,col:'#ff8c1a',parts:[],heap:[]});
- bins.push({icon:'🧩',name:'Comunidade',com:true,x0:-330,x1:-200,y0:-120,y1:-10,col:'#16a085',parts:[],heap:[]});fillCommunity()}
+ bins.push({icon:'🧩',name:'Peças custom',com:true,x0:-330,x1:-200,y0:-120,y1:-10,col:'#16a085',parts:[],heap:[]});fillCommunity()}
 // peças customizadas compartilhadas pelos usuários (e as suas): uma amostra na caixa 🧩
 async function fillCommunity(){const b=bins.find(x=>x.com);if(!b||!LS.get('token'))return;
  try{const rows=(await CAT.customList('',0)).slice(0,24),parts=[];
@@ -200,7 +200,7 @@ function build(){root=document.createElement('div');root.id='mesa';root.hidden=t
   <div class="bar"><button class="b k" data-m="save">💾 Salvar</button><button class="b g" data-m="list">📂 Salvas <span class="ms-n no-tr"></span></button><button class="b g" data-m="new">➕ Nova</button><button class="b" style="background:#c0392b" data-m="reset">🔄 Reiniciar</button></div>
   <div class="bar"><button class="b g" data-m="rot" title="Girar (R)">⟳</button><button class="b g" data-m="undo" title="Desfazer (Ctrl+Z)">↶</button><button class="b g" data-m="del" title="Apagar a selecionada (Delete)">🗑</button><button class="b g" data-m="plan" title="Abrir no Planejamento Virtual">🗺️</button><button class="b g" data-m="shuffle" title="Misturar as caixas">🎲</button></div>
   <div class="ms-sw sws" role="radiogroup" aria-label="Cor"></div><span class="ms-stat hint no-tr"></span></div>
- <div class="ms-find"><div class="bar"><input class="ms-q no-tr" placeholder="🔎 Buscar peça: placa 2x4, rampa, tijolo 1x6…" aria-label="Buscar peça"><button class="b k" data-m="ask">✨ Descrever</button></div>
+ <div class="ms-find"><div class="bar"><input class="ms-q no-tr" placeholder="🔎 Buscar peça: placa 2x4, rampa, tijolo 1x6…" aria-label="Buscar peça"><button class="b k" data-m="ask">✨ Descrever</button><button class="b g" data-m="custom" title="Suas peças customizadas e as compartilhadas pelos usuários">🧩 Peças custom</button></div>
   <div class="ms-ask" hidden><textarea class="ms-txt no-tr" rows="2" maxlength="400" placeholder="Descreva o que quer montar: uma casinha com telhado vermelho, um carro, uma ponte…"></textarea><div class="bar"><button class="b k" data-m="kit">✨ Sugerir peças</button><span class="hint">O Brick separa as peças na caixa ✨ Sugestões.</span></div></div></div></div>
  <aside class="ms-tray" hidden><div class="bar"><b class="ms-tt"></b><span style="flex:1"></span><button class="b g" data-m="tclose" aria-label="Fechar">✖</button></div><div class="ms-tl"></div></aside>
  <aside class="ms-saved" hidden><div class="bar"><b>📂 Montagens salvas</b><span style="flex:1"></span><button class="b g" data-m="sclose" aria-label="Fechar">✖</button></div><div class="ms-sl"></div></aside>
@@ -257,7 +257,7 @@ function wire(){
   if(d.so)return openSaved(d.so);if(d.sd)return delSaved(d.sd);if(d.ld!=null)return openLocal(+d.ld);
   ({save,list:savedList,new:()=>fresh(false),reset:()=>fresh(true),rot:rotate,undo,del:()=>S.sel?del(S.sel):toast('Selecione uma peça primeiro.'),
    plan:toPlan,shuffle:()=>{makeBins();req();toast('Caixas misturadas.')},ask:()=>{const a=$('.ms-ask',root);a.hidden=!a.hidden;a.hidden||$('.ms-txt',root).focus()},
-   kit:askKit,tclose:()=>{$('.ms-tray',root).hidden=true},sclose:()=>{$('.ms-saved',root).hidden=true}})[d.m]?.()});
+   kit:askKit,custom:()=>customTray(),studio:()=>openWin(MODULES.find(m=>m.id==='parts')),tclose:()=>{$('.ms-tray',root).hidden=true},sclose:()=>{$('.ms-saved',root).hidden=true}})[d.m]?.()});
  let qt=0;$('.ms-q',root).addEventListener('input',e=>{clearTimeout(qt);qt=setTimeout(()=>search(e.target.value.trim()),350)});
  $('.ms-q',root).addEventListener('keydown',e=>{if(e.key==='Enter'){clearTimeout(qt);search(e.target.value.trim())}});
  $('.ms-txt',root).addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();askKit()}});
@@ -268,7 +268,7 @@ function orbit(dx,dy){S.cam.yaw-=dx*.008;S.cam.pitch=Math.max(.28,Math.min(1.45,
 let tray=[];
 function showTray(title,items,note){tray=items;const t=$('.ms-tray',root);t.hidden=false;$('.ms-tt',t).textContent=title;
  $('.ms-tl',t).innerHTML=(note?`<p class="hint">${note}</p>`:'')+(items.length?items.map((it,i)=>`<button class="ms-pc" data-tp="${i}" title="Clique e depois clique na placa"><span class="sw no-tr" style="background:${CAT.rgb(it.color??S.color)}"></span><span class="no-tr">${esc(it.n)}</span>${it.qty?`<span class="hint no-tr">×${it.qty}</span>`:''}</button>`).join(''):'<p class="hint">Nada encontrado.</p>');applyLang(t)}
-function openBin(b){if(b.com&&!b.parts.length)return showTray('🧩 Comunidade',[],LS.get('token')?'Ainda não há peças customizadas compartilhadas. Crie no 🛠️ Estúdio Paramétrico e escolha “Compartilhar no catálogo público”.':'Entre na sua conta (🔐) para ver as peças customizadas da comunidade.');
+function openBin(b){if(b.com&&b.parts.length)return customTray();if(b.com&&!b.parts.length)return showTray('🧩 Peças custom',[],LS.get('token')?'Ainda não há peças customizadas compartilhadas. Crie no 🛠️ Estúdio Paramétrico e escolha “Compartilhar no catálogo público”.':'Entre na sua conta (🔐) para ver as peças customizadas da comunidade.');
  if(b.sug&&!b.parts.length)return showTray('✨ Sugestões',[],'Descreva o que quer montar (botão ✨ Descrever) e o Brick separa as peças aqui.');
  showTray(`${b.icon} ${b.sug&&b.title?b.title:b.name}`,b.parts,b.tip?esc(b.tip):'Escolha a peça; a cor é a selecionada na paleta (ou a sugerida).')}
 // "placa 2x4", "rampa 2x3", "tijolo 1 x 6", "liso 2x2"
@@ -305,6 +305,15 @@ async function askKit(){const text=$('.ms-txt',root).value.trim();if(text.length
  const b=bins.find(x=>x.sug);b.title=kit.title||'Sugestões';b.tip=kit.tip;fillBin(b,parts,Math.min(32,parts.reduce((a,p)=>a+p.qty,0)),it=>it.color);
  showTray(`✨ ${b.title}`,parts,(note?note+'<br>':'')+(kit.tip?esc(kit.tip):''));req()}
 
+// todas as peças customizadas que posso usar: as minhas (inclusive privadas) e as compartilhadas no catálogo público
+async function customTray(){if(!LS.get('token'))return showTray('🧩 Peças custom',[],'Entre na sua conta (🔐) para usar peças customizadas na mesa.');
+ showTray('🧩 Peças custom',[],'Carregando…');
+ try{const rows=[];for(let off=0;off<400;off+=60){const r=await CAT.customList('',off);rows.push(...r);if(r.length<60)break}
+  const mine=rows.filter(r=>r.mine),others=rows.filter(r=>!r.mine),it=r=>({p:'cp:'+r.id,n:`🧩 ${r.name}${r.mine?(r.visibility==='public'?' · 🌐 compartilhada':' · 🔒 privada'):' · '+r.author}`,m:null});
+  showTray('🧩 Peças custom',[...mine.map(it),...others.map(it)],rows.length?`${mine.length} sua(s) e ${others.length} do acervo e da comunidade. Clique numa peça e depois na placa.`:
+   'Ainda não há peças customizadas. <button class="b g" data-m="studio">🛠️ Criar no Estúdio Paramétrico</button>')}
+ catch(x){showTray('🧩 Peças custom',[],'⚠ '+esc(ERR.msg(x)))}}
+
 /* ---------- salvar / abrir / nova / reiniciar ---------- */
 const data=()=>({v:1,grid:G,src:'mesa',items:snap()});
 function saveDraft(){try{LS.set('mesa.draft',{name:S.name,bid:S.bid,local:S.local,dirty:S.dirty,items:snap(),cam:S.cam})}catch{}}
@@ -337,7 +346,8 @@ const fab=document.createElement('button');fab.id='mesaFab';fab.className='no-tr
 fab.innerHTML='<span class="mf-ic" aria-hidden="true"><i></i><i></i><i></i></span><span class="mf-tx">Mesa de Montagem</span>';fab.title='Mesa de Montagem 3D: mostrar ou ocultar';
 desk.append(fab);
 const wins=()=>$$('.win',desk).filter(w=>!w.classList.contains('min'));
-function show(){if(!built)build();on=true;auto=false;root.hidden=false;desk.classList.add('mesa-on');fab.setAttribute('aria-pressed','true');$('.mf-tx',fab).textContent='Ocultar mesa';
+function show(){if(!built){build();S.cf=Date.now()}else if(Date.now()-(S.cf||0)>30000){S.cf=Date.now();fillCommunity()} // peças custom novas entram na caixa 🧩
+ on=true;auto=false;root.hidden=false;desk.classList.add('mesa-on');fab.setAttribute('aria-pressed','true');$('.mf-tx',fab).textContent='Ocultar mesa';
  applyLang(root);savedCount();req();setTimeout(()=>cv&&cv.focus(),50)}
 function hide(byWindow){if(!on)return;on=false;auto=!!byWindow;saveDraft();root.hidden=true;desk.classList.remove('mesa-on');fab.setAttribute('aria-pressed','false');$('.mf-tx',fab).textContent='Mesa de Montagem';
  S.space=false;root.classList.remove('orbit')}

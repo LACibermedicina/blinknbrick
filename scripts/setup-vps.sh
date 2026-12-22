@@ -131,6 +131,9 @@ if [ -n "$LOCAL" ] && [ "$LOCAL" != "$PUBLICO" ]; then
 fi
 WH="$(curl -s -o /dev/null -w '%{http_code}' -X POST "https://${DOMAIN}/api/stripe/webhook" || true)"
 echo "   POST /api/stripe/webhook -> HTTP ${WH} (400 = rota ok e segredo configurado; 503 = falta STRIPE_WEBHOOK_SECRET)"
+for f in frontend/vendor/three/three.min.js frontend/vendor/leaflet/leaflet.js; do
+  [ -s "$f" ] || echo "AVISO: $f não foi baixado (rode: bash scripts/vendor.sh). O app usa a vista reserva, mais simples." >&2
+done
 echo "Pronto: https://${DOMAIN}"
 echo "Webhook do Stripe: o Stripe só entrega eventos na URL cadastrada. Com o whsec_ do APPET, a rota do blinknbrick já"
 echo "aceita a assinatura; para recebê-los, acrescente https://${DOMAIN}/api/stripe/webhook como destino na mesma conta"

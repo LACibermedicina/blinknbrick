@@ -13,27 +13,47 @@ const pname=k=>(k[0]=='b'?'Tijolo ':'Placa ')+k.slice(1);
 const FR=['Vamos lá!','Quase mágico!','Mãos à obra, mestre construtor!','Clique! Encaixou!','Que aventura!'];
 const txt=(b,i)=>b.n?esc(b.n):`${FR[i%5]} Pegue ${pname(key(b))} ${COL[b.c][0].toLowerCase()} e encaixe na coluna ${b.x+1}, linha ${b.z+1}, camada ${Math.floor(b.y/3)+1}${b.w!=b.l?` (orientação ${b.w}×${b.l})`:''}.`;
 /* ---------- 3D ---------- */
-let R,SC,CAM,G,meshes=[],cam={th:.8,ph:1.15,d:260,t:new THREE.Vector3()},anim=null,sz='';
-const STUD=new THREE.CylinderGeometry(2.4,2.4,1.7,16);
-function mk(b){const g=new THREE.Group(),h=H(b),W=b.w*8,L=b.l*8,miss=!CAT.has(key(b));
+// three.js (WebGL) quando disponível; senão, uma vista reserva em canvas 2D com a mesma interface (sem quebrar o app)
+const HAS3=(()=>{try{if(!window.THREE)return false;const c=document.createElement('canvas');return!!(c.getContext('webgl2')||c.getContext('webgl'))}catch{return false}})();
+const V3=()=>({x:0,y:0,z:0,set(a,b,c){this.x=a;this.y=b;this.z=c;return this}});
+let R,SC,CAM,G,meshes=[],cam={th:.8,ph:1.15,d:260,t:HAS3?new THREE.Vector3():V3()},anim=null,sz='',grid=null;
+const STUD=HAS3?new THREE.CylinderGeometry(2.4,2.4,1.7,16):null;
+function mk(b){if(!HAS3){const h=H(b),y=b.y*3.2+h/2;return{b,visible:true,miss:!CAT.has(key(b)),position:{y},userData:{y,m:{emissive:{hex:0,setHex(v){this.hex=v}}}}}}
+ const g=new THREE.Group(),h=H(b),W=b.w*8,L=b.l*8,miss=!CAT.has(key(b));
  const m=new THREE.MeshStandardMaterial({color:COL[b.c][1],roughness:.35,metalness:.05}),bg=new THREE.BoxGeometry(W-.2,h,L-.2);
  g.add(new THREE.Mesh(bg,m));g.add(new THREE.LineSegments(new THREE.EdgesGeometry(bg),new THREE.LineBasicMaterial({color:miss?0xfe8a18:0x000000,transparent:true,opacity:miss?1:.35})));
  for(let i=0;i<b.w;i++)for(let j=0;j<b.l;j++){const s=new THREE.Mesh(STUD,m);s.position.set(i*8+4-W/2,h/2+.85,j*8+4-L/2);g.add(s)}
  g.position.set(b.x*8+W/2,b.y*3.2+h/2,b.z*8+L/2);g.userData.y=g.position.y;g.userData.m=m;return g}
-function init3(){if(R)return;const cv=$('#cv');R=new THREE.WebGLRenderer({canvas:cv,antialias:true,preserveDrawingBuffer:true,alpha:true});SC=new THREE.Scene();CAM=new THREE.PerspectiveCamera(40,1,1,4000);
- SC.add(new THREE.HemisphereLight(0xffffff,0x8899aa,.95));const d=new THREE.DirectionalLight(0xffffff,.8);d.position.set(100,200,120);SC.add(d);G=new THREE.Group();SC.add(G);
+function init3(){if(R)return;const cv=$('#cv');if(!HAS3){R=lite(cv);CAM={aspect:1,updateProjectionMatrix(){},position:{set(){}},lookAt(){}};G={clear(){},add(){}};SC=null}else{R=new THREE.WebGLRenderer({canvas:cv,antialias:true,preserveDrawingBuffer:true,alpha:true});SC=new THREE.Scene();CAM=new THREE.PerspectiveCamera(40,1,1,4000);
+ SC.add(new THREE.HemisphereLight(0xffffff,0x8899aa,.95));const d=new THREE.DirectionalLight(0xffffff,.8);d.position.set(100,200,120);SC.add(d);G=new THREE.Group();SC.add(G)}
  let dr=null;cv.onpointerdown=e=>{dr=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId);cv.style.cursor='grabbing'};cv.onpointerup=()=>{dr=null;cv.style.cursor='grab'};
  cv.onpointermove=e=>{if(!dr)return;cam.th-=(e.clientX-dr[0])*.01;cam.ph=Math.min(3,Math.max(.15,cam.ph-(e.clientY-dr[1])*.01));dr=[e.clientX,e.clientY]};
  cv.onwheel=e=>{e.preventDefault();cam.d*=e.deltaY>0?1.08:.92};loop()}
 function build(){init3();G.clear();meshes=[];const p=P();let mx=[1,1,1],mn=[0,0,0];
  p.bricks.forEach(b=>{const m=mk(b);G.add(m);meshes.push(m);mx=[Math.max(mx[0],(b.x+b.w)*8),Math.max(mx[1],topY(b)*3.2),Math.max(mx[2],(b.z+b.l)*8)]});
- const gr=new THREE.GridHelper(Math.max(mx[0],mx[2])*2+40,Math.ceil(Math.max(mx[0],mx[2])/4+5),0x8899aa,0xaabbcc);gr.position.set(mx[0]/2,-.1,mx[2]/2);G.add(gr);
+ grid={s:Math.max(mx[0],mx[2])*2+40,cx:mx[0]/2,cz:mx[2]/2};if(HAS3){const gr=new THREE.GridHelper(grid.s,Math.ceil(Math.max(mx[0],mx[2])/4+5),0x8899aa,0xaabbcc);gr.position.set(mx[0]/2,-.1,mx[2]/2);G.add(gr)}
  cam.t.set(mx[0]/2,mx[1]/2,mx[2]/2);cam.d=Math.max(...mx)*2.4+40;show(Math.min(S.n,p.bricks.length),false)}
 function show(n,an){S.n=n;meshes.forEach((m,i)=>{m.visible=i<n;m.userData.m.emissive.setHex(i==n-1?0x3a3300:0)});if(an&&n>0)anim={i:n-1,t:0};if(!S.quiet)ui()}
 function loop(){requestAnimationFrame(loop);const c=$('#cvw');if(!c)return;const k=c.clientWidth+'x'+c.clientHeight;if(k!=sz&&c.clientWidth){sz=k;R.setSize(c.clientWidth,c.clientHeight,false);CAM.aspect=c.clientWidth/c.clientHeight;CAM.updateProjectionMatrix()}
  if(S.auto&&!anim)cam.th+=.006;if(anim){anim.t+=.045;const m=meshes[anim.i],e=Math.min(1,anim.t),q=1-Math.pow(1-e,3);if(m)m.position.y=m.userData.y+(1-q)*80+(e<1?0:0);if(e>=1){if(m)m.position.y=m.userData.y;anim=null}}
  place();R.render(SC,CAM)}
 function place(){CAM.position.set(cam.t.x+cam.d*Math.sin(cam.ph)*Math.sin(cam.th),cam.t.y+cam.d*Math.cos(cam.ph),cam.t.z+cam.d*Math.sin(cam.ph)*Math.cos(cam.th));CAM.lookAt(cam.t)}
+/* vista reserva (sem WebGL): caixas com pinos, pintor de trás para frente, mesma câmera orbital */
+function lite(cv){const g=cv.getContext('2d');let clear=null;const hex=c=>{const n=typeof c==='number'?c:parseInt(String(c).slice(1),16);return[n>>16&255,n>>8&255,n&255]};
+ const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],cr=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],dt=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],nz=a=>{const l=Math.hypot(...a)||1;return a.map(v=>v/l)};
+ function render(){const W=cv.width,Hh=cv.height;if(clear){g.fillStyle=clear;g.fillRect(0,0,W,Hh)}else g.clearRect(0,0,W,Hh);
+  const t=[cam.t.x,cam.t.y,cam.t.z],e=[t[0]+cam.d*Math.sin(cam.ph)*Math.sin(cam.th),t[1]+cam.d*Math.cos(cam.ph),t[2]+cam.d*Math.sin(cam.ph)*Math.cos(cam.th)],
+   f=nz(sub(t,e)),r=nz(cr(f,[0,1,0])),u=cr(r,f),F=Hh/(2*Math.tan(20*Math.PI/180)),L=nz([.4,1,.6]);
+  const pr=p=>{const v=sub(p,e),z=dt(v,f);return z>1?[W/2+F*dt(v,r)/z,Hh/2-F*dt(v,u)/z,z]:null};
+  if(grid){g.strokeStyle='rgba(136,153,170,.45)';g.lineWidth=1;const n=Math.ceil(grid.s/8/2);for(let i=-n;i<=n;i++)for(const k of[0,1]){const a=k?[grid.cx+i*8,0,grid.cz-n*8]:[grid.cx-n*8,0,grid.cz+i*8],b=k?[grid.cx+i*8,0,grid.cz+n*8]:[grid.cx+n*8,0,grid.cz+i*8],A=pr(a),B=pr(b);if(A&&B){g.beginPath();g.moveTo(A[0],A[1]);g.lineTo(B[0],B[1]);g.stroke()}}}
+  const faces=[],box=(x0,y0,z0,x1,y1,z1,col,em,edge)=>{const v=(i,j,k)=>[i?x1:x0,j?y1:y0,k?z1:z0];
+   for(const [n,q] of [[[0,1,0],[v(0,1,0),v(1,1,0),v(1,1,1),v(0,1,1)]],[[0,-1,0],[v(0,0,0),v(0,0,1),v(1,0,1),v(1,0,0)]],[[1,0,0],[v(1,0,0),v(1,0,1),v(1,1,1),v(1,1,0)]],[[-1,0,0],[v(0,0,0),v(0,1,0),v(0,1,1),v(0,0,1)]],[[0,0,1],[v(0,0,1),v(0,1,1),v(1,1,1),v(1,0,1)]],[[0,0,-1],[v(0,0,0),v(1,0,0),v(1,1,0),v(0,1,0)]]]){
+    const c=[(x0+x1)/2+n[0]*(x1-x0)/2,(y0+y1)/2+n[1]*(y1-y0)/2,(z0+z1)/2+n[2]*(z1-z0)/2];if(dt(n,sub(e,c))<=0)continue;const P=q.map(pr);if(P.some(p=>!p))continue;
+    const k=.55+.45*Math.max(0,dt(n,L)),cc=col.map((x,i)=>Math.min(255,Math.round(x*k+(em?[58,51,0][i]:0))));faces.push({P,z:P.reduce((a,p)=>a+p[2],0)/4,fill:`rgb(${cc})`,edge})}};
+  for(const m of meshes){if(!m.visible)continue;const b=m.b,h=H(b),W8=b.w*8,L8=b.l*8,x0=b.x*8,z0=b.z*8,y0=m.position.y-h/2,col=hex(COL[b.c][1]),em=m.userData.m.emissive.hex,ed=m.miss?'#fe8a18':'rgba(0,0,0,.35)';
+   box(x0+.1,y0,z0+.1,x0+W8-.1,y0+h,z0+L8-.1,col,em,ed);for(let i=0;i<b.w;i++)for(let j=0;j<b.l;j++)box(x0+i*8+1.6,y0+h,z0+j*8+1.6,x0+i*8+6.4,y0+h+1.7,z0+j*8+6.4,col,em,null)}
+  faces.sort((a,b)=>b.z-a.z);for(const q of faces){g.beginPath();q.P.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fillStyle=q.fill;g.fill();g.strokeStyle=q.edge||q.fill;g.lineWidth=q.edge?1:.5;g.stroke()}}
+ return{domElement:cv,render,setSize(w,h){cv.width=w;cv.height=h},setClearColor(c,a){clear=a?'#'+hex(c).map(x=>x.toString(16).padStart(2,'0')).join(''):null}}}
 /* ---------- STL (o gerador fica em BM, bm-core.js: o mesmo vale para a Comunidade) ---------- */
 function dl(d,fn,type){try{BM.download(d,fn,type||'text/plain')}catch(e){}}
 const kw=BM.keyDims;
