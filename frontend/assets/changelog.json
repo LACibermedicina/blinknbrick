@@ -1,5 +1,14 @@
 [
  {
+  "version": "0.8.1-alpha",
+  "date": "2026-12-22",
+  "title": "Correção no chat da Comunidade",
+  "items": [
+   "O campo de mensagem do chat voltou a aceitar digitação (as teclas eram canceladas e o texto não aparecia).",
+   "Teste automático que impede esse tipo de erro em outros campos e botões."
+  ]
+ },
+ {
   "version": "0.8.0-alpha",
   "date": "2026-12-08",
   "title": "Peças customizadas para todos e atalhos de interface",

@@ -126,7 +126,7 @@ function chatMod(el){el.innerHTML=`<div class="bar"><input id="rm" value="geral"
  $('#cmic',el).onclick=async()=>{const m=V?.tracks[0];if(m){await m.setMuted(!m.muted);btns()}};
  $('#ccam',el).onclick=async()=>{const c=V?.tracks[1];if(c){await c.setEnabled(!c.enabled);btns()}};
  const sendChat=()=>{const i=$('#ci',el);if(!i.value.trim())return;if(!ws||ws.readyState!==1)return say('','Clique em Entrar para conectar à sala.');send({t:'chat',m:i.value});say('eu',i.value);i.value=''};
- $('#cs',el).onclick=sendChat;$('#ci',el).onkeydown=e=>e.key==='Enter'&&sendChat();
+ $('#cs',el).onclick=sendChat;$('#ci',el).onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)sendChat()}; // não devolver false: num on…, false cancela a tecla
  el.__close=()=>{vStop(true);if(ws){ws.onclose=null;ws.close();ws=null}}}
 
 /* ---------- Avatar do usuário na barra superior (abre a janela Conta) ---------- */
