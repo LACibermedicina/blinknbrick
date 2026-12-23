@@ -22,6 +22,13 @@ if [ -z "${APPET_ENV_FILE:-}" ]; then
 fi
 APPET_ENV_FILE="${APPET_ENV_FILE:-/opt/appet/server/.env}"
 [ -f "$APPET_ENV_FILE" ] && echo "==> Chaves do APPET em: ${APPET_ENV_FILE}" || echo "==> AVISO: .env do APPET não encontrado (use APPET_ENV_FILE=/caminho/.env)"
+# reinstalação/atualização: reaproveita o que já está no .env do blinknbrick (e-mail do administrador, chave do Rebrickable)
+ENV_ANTIGO="${APP_DIR:-/opt/blinknbrick}/.env"
+if [ -f "$ENV_ANTIGO" ]; then
+  for k in ADMIN_EMAIL REBRICKABLE_API_KEY; do
+    if [ -z "${!k:-}" ]; then v="$(grep -E "^${k}=" "$ENV_ANTIGO" | tail -1 | cut -d= -f2- || true)"; [ -n "$v" ] && export "$k=$v"; fi
+  done
+fi
 # sem ADMIN_EMAIL, usa o primeiro administrador do APPET
 if [ -z "${ADMIN_EMAIL:-}" ] && [ -f "$APPET_ENV_FILE" ]; then
   ADMIN_EMAIL="$(grep -E '^ADMIN_EMAILS=' "$APPET_ENV_FILE" | tail -1 | cut -d= -f2- | tr -d '"'"'"' ' | cut -d, -f1 || true)"
