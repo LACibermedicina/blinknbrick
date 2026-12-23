@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 import main as core  # importado no fim de main.py: pool, need, txt e JWT_SECRET já existem
 import catalog
+import errlog
 
 router = APIRouter(prefix="/api")
 
@@ -26,9 +27,11 @@ STRIPE_PK = os.getenv("STRIPE_PUBLISHABLE_KEY", "").strip()
 STRIPE_WHSECS = [s for s in (os.getenv("STRIPE_WEBHOOK_SECRET", "").strip(), os.getenv("STRIPE_CONNECT_WEBHOOK_SECRET", "").strip()) if s]
 STRIPE_VERSION = "2026-03-25.dahlia"
 _TEST_KEY = bool(re.match(r"^(sk|rk)_test_", STRIPE_KEY))
-# configuração de métodos de pagamento (cartão, Pix, Link…) criada no painel: um ID por modo, escolhido pelo tipo da chave
-PMC = (os.getenv("STRIPE_PMC_TEST") or "pmc_1UjgqVEMRMOTr0U4d2NKu3ko") if _TEST_KEY else \
-      (os.getenv("STRIPE_PMC_LIVE") or os.getenv("STRIPE_PAYMENT_METHOD_CONFIGURATION") or "")
+# configuração de métodos de pagamento (cartão, Pix, Link…) criada no painel: opcional e por modo, escolhida pelo tipo
+# da chave (igual ao APPET). Sem ela, o Stripe usa os métodos ativos na conta; se o ID não existir na conta, o pagamento
+# abre mesmo assim, com os métodos padrão, e o aviso vai para o registro de erros.
+PMC = (os.getenv("STRIPE_PMC_TEST") if _TEST_KEY else (os.getenv("STRIPE_PMC_LIVE") or os.getenv("STRIPE_PAYMENT_METHOD_CONFIGURATION"))) or ""
+PMC = PMC.strip()
 MP_TOKEN = os.getenv("MERCADOPAGO_ACCESS_TOKEN", "").strip()
 APP_TAG = "blinknbrick"  # a conta Stripe é dividida com o APPET: só pagamentos marcados com este app são creditados aqui
 CURRENCY = os.getenv("STRIPE_CURRENCY", "brl").strip().lower() or "brl"
@@ -601,6 +604,12 @@ class CheckoutIn(BaseModel):
     pack: str
 
 
+class StripeError(HTTPException):
+    def __init__(self, err: dict, status: int):
+        super().__init__(502, "Falha no Stripe: " + str(err.get("message", status))[:200])
+        self.err = err
+
+
 async def stripe(method: str, path: str, data: dict | None = None) -> dict:
     if not STRIPE_KEY:
         raise HTTPException(503, "Compra de créditos não configurada (STRIPE_SECRET_KEY)")
@@ -608,8 +617,33 @@ async def stripe(method: str, path: str, data: dict | None = None) -> dict:
         r = await cl.request(method, "https://api.stripe.com/v1" + path, data=data, auth=(STRIPE_KEY, ""),
                              headers={"Stripe-Version": STRIPE_VERSION})
     if r.status_code >= 400:
-        raise HTTPException(502, "Falha no Stripe: " + str(r.json().get("error", {}).get("message", r.status_code))[:200])
+        try:
+            err = r.json().get("error", {}) or {}
+        except ValueError:
+            err = {}
+        raise StripeError(err, r.status_code)
     return r.json()
+
+
+def missing_pmc(e: StripeError) -> bool:
+    return e.err.get("param") == "payment_method_configuration" or "No such payment_method_configuration" in str(e.err.get("message", ""))
+
+
+async def session_with_pmc(params: dict) -> dict:
+    """Cria a sessão com a configuração de métodos; se ela não existir nesta conta, repete sem ela (como o APPET)."""
+    global PMC
+    if not PMC:
+        return await stripe("POST", "/checkout/sessions", params)
+    try:
+        return await stripe("POST", "/checkout/sessions", {**params, "payment_method_configuration": PMC})
+    except StripeError as e:
+        if not missing_pmc(e):
+            raise
+        modo = "TEST" if _TEST_KEY else "LIVE"
+        await errlog.record("pagamento", f"payment_method_configuration {PMC} não existe nesta conta Stripe; usando os métodos padrão. "
+                                         f"Corrija STRIPE_PMC_{modo} no .env (mesmo valor do APPET).", status=None, path="/api/wallet/checkout")
+        PMC = ""  # não tenta de novo até reiniciar
+        return await stripe("POST", "/checkout/sessions", params)
 
 
 @router.post("/wallet/checkout")
@@ -633,7 +667,7 @@ async def checkout(b: CheckoutIn, request: Request, c=Depends(core.need("builder
         if r.status_code >= 400:
             raise HTTPException(502, f"Falha no Mercado Pago: HTTP {r.status_code} {r.text[:300]}")
         return {"provider": "mercadopago", "url": r.json()["init_point"]}
-    s = await stripe("POST", "/checkout/sessions", {
+    s = await session_with_pmc({
         "ui_mode": "form", "mode": "payment",
         "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": CURRENCY,
         "line_items[0][price_data][unit_amount]": str(p["cents"]), "line_items[0][price_data][product_data][name]": name,
@@ -641,7 +675,7 @@ async def checkout(b: CheckoutIn, request: Request, c=Depends(core.need("builder
         "automatic_tax[enabled]": "false", "submit_type": "auto", "integration_identifier": "custom_embedded_web_0001",
         "return_url": base + "/#wallet=ok", "client_reference_id": f"{APP_TAG}-{uid}",
         "metadata[app]": APP_TAG, "metadata[user_id]": str(uid), "metadata[credits]": str(p["credits"]),
-        "expires_at": str(int(time.time()) + 23 * 3600), **({"payment_method_configuration": PMC} if PMC else {})})
+        "expires_at": str(int(time.time()) + 23 * 3600)})
     return {"provider": "stripe", "id": s["id"], "client_secret": s["client_secret"], "publishable_key": STRIPE_PK}
 
 

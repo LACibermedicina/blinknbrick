@@ -246,3 +246,27 @@ def test_geo_down_vs_not_found_and_reverse(client, monkeypatch):
     # ponto marcado no mapa sem cidade: a cidade vem do ponto
     r = client.put("/api/maker/me", headers=h, json={"is_printer": True, "lat": -22.9, "lon": -47.06})
     assert r.status_code == 200 and r.json()["city"] == "Campinas"
+
+
+def test_checkout_falls_back_when_pmc_missing(client, monkeypatch):
+    """Como no APPET: se o pmc_ não existe na conta Stripe, abre com os métodos padrão (e avisa o administrador)."""
+    import market
+    calls = []
+
+    async def fake(method, path, data=None):
+        calls.append(dict(data or {}))
+        if "payment_method_configuration" in (data or {}):
+            raise market.StripeError({"param": "payment_method_configuration", "message": "No such payment_method_configuration: 'pmc_x'"}, 400)
+        return {"id": "cs_test_1", "client_secret": "cs_test_1_secret"}
+    monkeypatch.setattr(market, "stripe", fake)
+    monkeypatch.setattr(market, "PMC", "pmc_x")
+    monkeypatch.setattr(market, "PROVIDER", "stripe")
+    monkeypatch.setattr(market, "STRIPE_KEY", "sk_test_x")
+    monkeypatch.setattr(market, "STRIPE_PK", "pk_test_x")
+    h = user(client)
+    pack = next(iter(market.PACKS))
+    r = client.post("/api/wallet/checkout", headers=h, json={"pack": pack})
+    assert r.status_code == 200 and r.json()["client_secret"] == "cs_test_1_secret"
+    assert calls[0]["payment_method_configuration"] == "pmc_x" and "payment_method_configuration" not in calls[1]
+    assert market.PMC == ""  # não tenta de novo
+    assert calls[1]["metadata[app]"] == "blinknbrick" and calls[1]["ui_mode"] == "form"

@@ -103,6 +103,11 @@ put(){ local k="$1" v="$2"; [ -n "$v" ] || return 0
   if grep -qE "^${k}=.+" .env; then return 0; fi
   if grep -q "^${k}=" .env; then sed -i "/^${k}=$/d" .env; fi
   printf '%s=%s\n' "$k" "$v" >> .env; echo "   -> ${k} configurada"; }
+# sync: deixa a chave com exatamente o valor informado (vazio = remove), sem mostrar o valor
+sync(){ local k="$1" v="$2" atual; atual="$(grep -E "^${k}=" .env | tail -1 | cut -d= -f2- || true)"
+  [ "$atual" = "$v" ] && return 0
+  grep -vE "^${k}=" .env > .env.tmp || true; [ -n "$v" ] && printf '%s=%s\n' "$k" "$v" >> .env.tmp
+  cat .env.tmp > .env; rm -f .env.tmp; echo "   -> ${k} atualizada (igual ao APPET)"; }
 # .env de uma instalação anterior: completa o que faltar (sem trocar senhas que o banco já usa)
 put DOMAIN "$DOMAIN"; put ALLOWED_ORIGIN "https://${DOMAIN}"; put APP_PORT "$APP_PORT_LIVRE"
 put ADMIN_EMAIL "$ADMIN_EMAIL"; put CERTBOT_EMAIL "$CERTBOT_EMAIL"
@@ -111,12 +116,17 @@ echo "==> Chaves"
 put REBRICKABLE_API_KEY "${REBRICKABLE_API_KEY:-}"
 if [ -f "$APPET_ENV_FILE" ]; then
   echo "   (copiando as chaves compartilhadas de ${APPET_ENV_FILE}: mesma configuração de pagamento do APPET)"
+  lerapp(){ grep -E "^${1}=" "$APPET_ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' || true; }
+  # pagamento: SEMPRE igual ao APPET (mesma conta Stripe/Mercado Pago, mesmas chaves, mesmos segredos de webhook).
+  # Se o APPET trocar de chave (ex.: teste → produção), a próxima atualização traz a troca. Chave ausente lá: mantém a daqui.
   for k in PAYMENT_PROVIDER STRIPE_SECRET_KEY STRIPE_PUBLISHABLE_KEY STRIPE_PMC_TEST STRIPE_PMC_LIVE STRIPE_PAYMENT_METHOD_CONFIGURATION \
-           STRIPE_WEBHOOK_SECRET STRIPE_CONNECT_WEBHOOK_SECRET \
-           MERCADOPAGO_ACCESS_TOKEN AGORA_APP_ID AGORA_APP_CERTIFICATE ANTHROPIC_API_KEY; do
-    v="$(grep -E "^${k}=" "$APPET_ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' || true)"
-    put "$k" "$v"
+           STRIPE_WEBHOOK_SECRET STRIPE_CONNECT_WEBHOOK_SECRET MERCADOPAGO_ACCESS_TOKEN; do
+    v="$(lerapp "$k")"; [ -n "$v" ] && sync "$k" "$v"
   done
+  # demais chaves compartilhadas: só preenche o que falta (o blinknbrick pode ter as próprias)
+  for k in AGORA_APP_ID AGORA_APP_CERTIFICATE ANTHROPIC_API_KEY; do put "$k" "$(lerapp "$k")"; done
+  modo="$(grep -E '^STRIPE_SECRET_KEY=' .env | cut -d= -f2- | grep -oE '^(sk|rk)_(test|live)' || true)"
+  echo "   Stripe: ${modo:-sem chave} · provedor: $(grep -E '^PAYMENT_PROVIDER=' .env | cut -d= -f2- || echo stripe)"
 else
   echo "   AVISO: ${APPET_ENV_FILE} não encontrado; preencha STRIPE_* e as demais chaves em ${APP_DIR}/.env"
 fi

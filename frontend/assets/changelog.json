@@ -1,5 +1,15 @@
 [
  {
+  "version": "0.8.3-alpha",
+  "date": "2026-12-22",
+  "title": "Pagamento igual ao APPET",
+  "items": [
+   "Compra de créditos com o mesmo mecanismo do APPET: Checkout do Stripe embutido (cartão, Pix e Link conforme a conta) ou Mercado Pago, com a mesma conta e as mesmas chaves.",
+   "Sem configuração de métodos fixa: se a do .env não existir na conta Stripe, o pagamento abre com os métodos padrão e o administrador recebe o aviso em 🔔 Erros do sistema.",
+   "A instalação sincroniza sempre as chaves de pagamento com o APPET (inclusive troca de teste para produção e chave restrita rk_live_)."
+  ]
+ },
+ {
   "version": "0.8.2-alpha",
   "date": "2026-12-22",
   "title": "BrickMaster sem falhas ao abrir projetos e peças custom na mesa",
