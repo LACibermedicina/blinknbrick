@@ -13,8 +13,8 @@ from pydantic import BaseModel, EmailStr, Field
 
 import agora, errlog
 
-VERSION = os.getenv("APP_VERSION", "0.8.3-alpha")
-TERMS_VERSION = "2026-12-08"  # muda quando os Termos/Política mudam (igual a LEGAL.TERMS_V em frontend/assets/legal.js)
+VERSION = os.getenv("APP_VERSION", "0.9.0-alpha")
+TERMS_VERSION = "2026-12-25"  # muda quando os Termos/Política mudam (igual a LEGAL.TERMS_V em frontend/assets/legal.js)
 JWT_SECRET = os.environ["JWT_SECRET"]
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").lower()
 LEGAL_CONTACT = os.getenv("LEGAL_CONTACT", "").strip() or ADMIN_EMAIL
@@ -439,9 +439,16 @@ def clean_project(p: dict) -> dict:
     raw = p.get("bricks")
     if not isinstance(raw, list) or not 1 <= len(raw) <= 1500:
         raise HTTPException(400, "Projeto inválido (1 a 1500 peças)")
-    bricks = [{"w": _int(b.get("w"), 1, 16, 1), "l": _int(b.get("l"), 1, 16, 1), "t": "p" if b.get("t") == "p" else "b",
-               "x": _int(b.get("x"), 0, 999, 0), "y": _int(b.get("y"), 0, 9999, 0), "z": _int(b.get("z"), 0, 999, 0),
-               "c": _int(b.get("c"), 0, 8, 0), "n": txt(str(b.get("n") or ""), 300)} for b in raw if isinstance(b, dict)]
+    def one(b: dict) -> dict:
+        custom = b.get("t") == "c" and _int(b.get("cp"), 0, 10**9, 0) > 0  # peça customizada do Estúdio Paramétrico
+        o = {"w": _int(b.get("w"), 1, 40 if custom else 16, 1), "l": _int(b.get("l"), 1, 40 if custom else 16, 1),
+             "t": "c" if custom else "p" if b.get("t") == "p" else "b",
+             "x": _int(b.get("x"), 0, 999, 0), "y": _int(b.get("y"), 0, 9999, 0), "z": _int(b.get("z"), 0, 999, 0),
+             "c": _int(b.get("c"), 0, 8, 0), "n": txt(str(b.get("n") or ""), 300)}
+        if custom:
+            o |= {"cp": _int(b.get("cp"), 1, 10**9, 1), "hp": _int(b.get("hp"), 1, 60, 3), "cn": txt(str(b.get("cn") or ""), 60) or "Peça custom"}
+        return o
+    bricks = [one(b) for b in raw if isinstance(b, dict)]
     if not bricks:
         raise HTTPException(400, "Projeto inválido")
     return {"name": txt(str(p.get("name") or ""), 40) or "Projeto", "desc": txt(str(p.get("desc") or ""), 300),

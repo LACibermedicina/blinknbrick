@@ -7,23 +7,35 @@ function notify(){try{parent!==window&&parent.postMessage({t:'changed'},location
 // grava só o projeto aberto sobre a lista atual (outra janela ou a sincronização podem ter mudado os demais)
 const save=()=>{const p=P(),a=BM.list();if(p){p.upd=Date.now();const i=a.findIndex(x=>x.id==p.id);i<0?a.push(p):a[i]=p}S.ps=a;BM.write(a);notify()};
 const P=()=>S.ps.find(p=>p.id==S.cur);
-const H=b=>b.t=='b'?9.6:3.2,topY=b=>b.y+(b.t=='b'?3:1);
-const key=b=>b.t+Math.min(b.w,b.l)+'x'+Math.max(b.w,b.l);
-const pname=k=>(k[0]=='b'?'Tijolo ':'Placa ')+k.slice(1);
+const H=b=>b.t=='b'?9.6:b.t=='c'?b.hp*3.2:3.2,topY=b=>b.y+(b.t=='b'?3:b.t=='c'?b.hp:1);
+const key=b=>b.t=='c'?'c'+b.cp:b.t+Math.min(b.w,b.l)+'x'+Math.max(b.w,b.l);
+const pname=k=>k[0]=='c'?BM.partName(k):(k[0]=='b'?'Tijolo ':'Placa ')+k.slice(1);
+/* peças customizadas (Estúdio Paramétrico): a janela principal carrega a peça e manda a malha para cá (CPM: id → malha) */
+const CPM=new Map(),CPW=new Set();
+const askParent=m=>{try{parent!==window&&parent.postMessage(m,location.origin)}catch(e){}};
+function needMesh(id){if(CPM.has(id)||CPW.has(id))return;CPW.add(id);askParent({t:'cpGet',id})}
 const FR=['Vamos lá!','Quase mágico!','Mãos à obra, mestre construtor!','Clique! Encaixou!','Que aventura!'];
-const txt=(b,i)=>b.n?esc(b.n):`${FR[i%5]} Pegue ${pname(key(b))} ${COL[b.c][0].toLowerCase()} e encaixe na coluna ${b.x+1}, linha ${b.z+1}, camada ${Math.floor(b.y/3)+1}${b.w!=b.l?` (orientação ${b.w}×${b.l})`:''}.`;
+const txt=(b,i)=>b.n?esc(b.n):b.t=='c'?`${FR[i%5]} Pegue a peça custom “${esc(b.cn)}” e encaixe na coluna ${b.x+1}, linha ${b.z+1}, camada ${Math.floor(b.y/3)+1}.`:`${FR[i%5]} Pegue ${pname(key(b))} ${COL[b.c][0].toLowerCase()} e encaixe na coluna ${b.x+1}, linha ${b.z+1}, camada ${Math.floor(b.y/3)+1}${b.w!=b.l?` (orientação ${b.w}×${b.l})`:''}.`;
 /* ---------- 3D ---------- */
 // three.js (WebGL) quando disponível; senão, uma vista reserva em canvas 2D com a mesma interface (sem quebrar o app)
 const HAS3=(()=>{try{if(!window.THREE)return false;const c=document.createElement('canvas');return!!(c.getContext('webgl2')||c.getContext('webgl'))}catch{return false}})();
 const V3=()=>({x:0,y:0,z:0,set(a,b,c){this.x=a;this.y=b;this.z=c;return this}});
 let R,SC,CAM,G,meshes=[],cam={th:.8,ph:1.15,d:260,t:HAS3?new THREE.Vector3():V3()},anim=null,sz='',grid=null;
 const STUD=HAS3?new THREE.CylinderGeometry(2.4,2.4,1.7,16):null;
-function mk(b){if(!HAS3){const h=H(b),y=b.y*3.2+h/2;return{b,visible:true,miss:!CAT.has(key(b)),position:{y},userData:{y,m:{emissive:{hex:0,setHex(v){this.hex=v}}}}}}
+function mk(b){if(b.t=='c')needMesh(b.cp);
+ if(!HAS3){const h=H(b),y=b.y*3.2+h/2;return{b,visible:true,miss:!CAT.has(key(b)),position:{y},userData:{y,m:{emissive:{hex:0,setHex(v){this.hex=v}}}}}}
+ if(b.t=='c'&&CPM.has(b.cp))return mkCustom(b,CPM.get(b.cp));
  const g=new THREE.Group(),h=H(b),W=b.w*8,L=b.l*8,miss=!CAT.has(key(b));
  const m=new THREE.MeshStandardMaterial({color:COL[b.c][1],roughness:.35,metalness:.05}),bg=new THREE.BoxGeometry(W-.2,h,L-.2);
  g.add(new THREE.Mesh(bg,m));g.add(new THREE.LineSegments(new THREE.EdgesGeometry(bg),new THREE.LineBasicMaterial({color:miss?0xfe8a18:0x000000,transparent:true,opacity:miss?1:.35})));
  for(let i=0;i<b.w;i++)for(let j=0;j<b.l;j++){const s=new THREE.Mesh(STUD,m);s.position.set(i*8+4-W/2,h/2+.85,j*8+4-L/2);g.add(s)}
  g.position.set(b.x*8+W/2,b.y*3.2+h/2,b.z*8+L/2);g.userData.y=g.position.y;g.userData.m=m;return g}
+// malha da peça custom no three.js (Z do Estúdio vira Y aqui); cores próprias (personagem) ou a cor do passo
+function mkCustom(b,cm){const g=new THREE.Group(),h=H(b),W=b.w*8,L=b.l*8,n=cm.tris.length,pos=new Float32Array(n*9),colA=cm.hex?new Float32Array(n*9):null;
+ cm.tris.forEach((t,i)=>{t.forEach((v,k)=>{pos.set([v[0],v[2]-h/2,v[1]],i*9+k*3);if(colA){const c=new THREE.Color(cm.hex[i]);colA.set([c.r,c.g,c.b],i*9+k*3)}})});
+ const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));if(colA)geo.setAttribute('color',new THREE.BufferAttribute(colA,3));geo.computeVertexNormals();
+ const m=new THREE.MeshStandardMaterial({color:colA?0xffffff:COL[b.c][1],vertexColors:!!colA,roughness:.4,metalness:.05,side:THREE.DoubleSide});
+ g.add(new THREE.Mesh(geo,m));g.position.set(b.x*8+W/2,b.y*3.2+h/2,b.z*8+L/2);g.userData.y=g.position.y;g.userData.m=m;return g}
 function init3(){if(R)return;const cv=$('#cv');if(!HAS3){R=lite(cv);CAM={aspect:1,updateProjectionMatrix(){},position:{set(){}},lookAt(){}};G={clear(){},add(){}};SC=null}else{R=new THREE.WebGLRenderer({canvas:cv,antialias:true,preserveDrawingBuffer:true,alpha:true});SC=new THREE.Scene();CAM=new THREE.PerspectiveCamera(40,1,1,4000);
  SC.add(new THREE.HemisphereLight(0xffffff,0x8899aa,.95));const d=new THREE.DirectionalLight(0xffffff,.8);d.position.set(100,200,120);SC.add(d);G=new THREE.Group();SC.add(G)}
  let dr=null;cv.onpointerdown=e=>{dr=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId);cv.style.cursor='grabbing'};cv.onpointerup=()=>{dr=null;cv.style.cursor='grab'};
@@ -50,7 +62,10 @@ function lite(cv){const g=cv.getContext('2d');let clear=null;const hex=c=>{const
    for(const [n,q] of [[[0,1,0],[v(0,1,0),v(1,1,0),v(1,1,1),v(0,1,1)]],[[0,-1,0],[v(0,0,0),v(0,0,1),v(1,0,1),v(1,0,0)]],[[1,0,0],[v(1,0,0),v(1,0,1),v(1,1,1),v(1,1,0)]],[[-1,0,0],[v(0,0,0),v(0,1,0),v(0,1,1),v(0,0,1)]],[[0,0,1],[v(0,0,1),v(0,1,1),v(1,1,1),v(1,0,1)]],[[0,0,-1],[v(0,0,0),v(1,0,0),v(1,1,0),v(0,1,0)]]]){
     const c=[(x0+x1)/2+n[0]*(x1-x0)/2,(y0+y1)/2+n[1]*(y1-y0)/2,(z0+z1)/2+n[2]*(z1-z0)/2];if(dt(n,sub(e,c))<=0)continue;const P=q.map(pr);if(P.some(p=>!p))continue;
     const k=.55+.45*Math.max(0,dt(n,L)),cc=col.map((x,i)=>Math.min(255,Math.round(x*k+(em?[58,51,0][i]:0))));faces.push({P,z:P.reduce((a,p)=>a+p[2],0)/4,fill:`rgb(${cc})`,edge})}};
-  for(const m of meshes){if(!m.visible)continue;const b=m.b,h=H(b),W8=b.w*8,L8=b.l*8,x0=b.x*8,z0=b.z*8,y0=m.position.y-h/2,col=hex(COL[b.c][1]),em=m.userData.m.emissive.hex,ed=m.miss?'#fe8a18':'rgba(0,0,0,.35)';
+  for(const m of meshes){if(!m.visible)continue;if(m.b.t=='c'&&CPM.has(m.b.cp)){const b=m.b,cm=CPM.get(b.cp),cx=b.x*8+b.w*4,cz=b.z*8+b.l*4,y0=m.position.y-H(b)/2,base=hex(COL[b.c][1]),em=m.userData.m.emissive.hex;
+    cm.tris.forEach((t,i)=>{const P=t.map(v=>pr([cx+v[0],y0+v[2],cz+v[1]]));if(P.some(q=>!q))return;const nn=nz(cr(sub(P[1],P[0]),sub(P[2],P[0]))),k=.6+.4*Math.abs(nn[2]||.5),c=cm.hex?hex(cm.hex[i]):base;
+     faces.push({P,z:(P[0][2]+P[1][2]+P[2][2])/3,fill:`rgb(${c.map((x,j)=>Math.min(255,Math.round(x*k+(em?[58,51,0][j]:0))))})`,edge:null})});continue}
+   const b=m.b,h=H(b),W8=b.w*8,L8=b.l*8,x0=b.x*8,z0=b.z*8,y0=m.position.y-h/2,col=hex(COL[b.c][1]),em=m.userData.m.emissive.hex,ed=m.miss?'#fe8a18':'rgba(0,0,0,.35)';
    box(x0+.1,y0,z0+.1,x0+W8-.1,y0+h,z0+L8-.1,col,em,ed);for(let i=0;i<b.w;i++)for(let j=0;j<b.l;j++)box(x0+i*8+1.6,y0+h,z0+j*8+1.6,x0+i*8+6.4,y0+h+1.7,z0+j*8+6.4,col,em,null)}
   faces.sort((a,b)=>b.z-a.z);for(const q of faces){g.beginPath();q.P.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fillStyle=q.fill;g.fill();g.strokeStyle=q.edge||q.fill;g.lineWidth=q.edge?1:.5;g.stroke()}}
  return{domElement:cv,render,setSize(w,h){cv.width=w;cv.height=h},setClearColor(c,a){clear=a?'#'+hex(c).map(x=>x.toString(16).padStart(2,'0')).join(''):null}}}
@@ -99,17 +114,18 @@ function play(fromStart){const p=P();if(S.play){clearInterval(S.play);S.play=nul
  S.play=setInterval(()=>{if(S.n>=p.bricks.length){clearInterval(S.play);S.play=null;return ui()}show(S.n+1,1)},1100);ui()}
 function render(){const p=P(),b=$('#body');if(!p)return;
  if(S.tab=='steps')b.innerHTML=`<p style="color:var(--mut);margin:2px 0 8px">${esc(p.emo)} <b>${esc(p.desc||p.name)}</b></p>`+p.bricks.map((x,i)=>`<div class="st ${i==S.n-1?'on':''}" data-i="${i}"><b>Passo ${i+1}</b> ${CAT.has(key(x))?'':`<span class="badge" data-stl="${i}">🖨️ imprimir STL</span>`}<br>${txt(x,i)}<input data-n="${i}" placeholder="✏️ Detalhar / alterar instrução…" value="${esc(x.n)}"><div class="r"><button class="b g" data-m="up${i}">▲</button><button class="b g" data-m="dn${i}">▼</button><button class="b" data-m="rm${i}">🗑</button></div></div>`).join('');
- if(S.tab=='parts'){const mt=p.bricks.reduce((m,x)=>Math.max(m,topY(x)),0);b.innerHTML=`<b>Acervo padrão</b><div class="chips">${[...CAT].map(k=>`<button data-k="${k}">${pname(k)}</button>`).join('')}</div><b>Adicionar / peça custom</b><p style="color:var(--mut);margin:2px 0">Tamanhos fora do acervo ficam marcados em laranja e geram STL.</p><div class="frm"><label>Largura (pinos)<input id="fw" type="number" min="1" max="16" value="2"></label><label>Comprimento<input id="fl" type="number" min="1" max="16" value="2"></label><label>Tipo<select id="ft"><option value="b">Tijolo (9,6 mm)</option><option value="p">Placa (3,2 mm)</option></select></label><label>Cor<select id="fc">${COL.map((c,i)=>`<option value="${i}">${c[0]}</option>`).join('')}</select></label><label>Coluna x<input id="fx" type="number" min="0" value="0"></label><label>Linha z<input id="fz" type="number" min="0" value="0"></label><label>Altura y (placas)<input id="fy" type="number" min="0" value="${mt}"></label><label>Tolerância mm<input id="ftol" type="number" step=".05" value=".1"></label><label><input id="fho" type="checkbox" style="width:auto"> Oca (economiza filamento)</label></div><div class="r" style="margin-top:8px;display:flex;gap:6px"><button class="b k" data-f="add">➕ Adicionar ao projeto</button><button class="b g" data-f="stl">🖨️ Gerar STL</button></div>`}
+ if(S.tab=='parts'){const mt=p.bricks.reduce((m,x)=>Math.max(m,topY(x)),0);b.innerHTML=`<b>Acervo padrão</b><div class="chips">${[...CAT].map(k=>`<button data-k="${k}">${pname(k)}</button>`).join('')}</div><b>🧩 Peças customizadas e personagens</b><p style="color:var(--mut);margin:2px 0">Use peças do Estúdio Paramétrico (as suas e as compartilhadas), inclusive personagens criados a partir de foto. A posição é a do formulário abaixo.</p><div class="r" style="margin:4px 0 10px"><button class="b k" data-f="cp">🧩 Escolher peça custom…</button></div><b>Adicionar bloco / tamanho fora do acervo</b><p style="color:var(--mut);margin:2px 0">Tamanhos fora do acervo ficam marcados em laranja e geram STL.</p><div class="frm"><label>Largura (pinos)<input id="fw" type="number" min="1" max="16" value="2"></label><label>Comprimento<input id="fl" type="number" min="1" max="16" value="2"></label><label>Tipo<select id="ft"><option value="b">Tijolo (9,6 mm)</option><option value="p">Placa (3,2 mm)</option></select></label><label>Cor<select id="fc">${COL.map((c,i)=>`<option value="${i}">${c[0]}</option>`).join('')}</select></label><label>Coluna x<input id="fx" type="number" min="0" value="0"></label><label>Linha z<input id="fz" type="number" min="0" value="0"></label><label>Altura y (placas)<input id="fy" type="number" min="0" value="${mt}"></label><label>Tolerância mm<input id="ftol" type="number" step=".05" value=".1"></label><label><input id="fho" type="checkbox" style="width:auto"> Oca (economiza filamento)</label></div><div class="r" style="margin-top:8px;display:flex;gap:6px"><button class="b k" data-f="add">➕ Adicionar ao projeto</button><button class="b g" data-f="stl">🖨️ Gerar STL</button></div>`}
  if(S.tab=='graph')return BM.graphView(b,p,{cur:S.n-1});
  if(S.tab=='tech'){const pt=BM.parts(p),np=pt.filter(x=>!x.cat).length;
   b.innerHTML=`<div class="card"><b>🖨️ Baixar peças em STL</b><div class="frm" style="margin:6px 0"><label>Tolerância mm<input id="ztol" type="number" step=".05" min="0" max=".5" value=".1"></label><label><input id="zho" type="checkbox" style="width:auto"> Oca (economiza filamento)</label></div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="b k" data-z="all">📦 Todas (${pt.length}) .zip</button><button class="b g" data-z="cust">🖨️ Só fora do acervo (${np}) .zip</button></div></div>`+
-  pt.map(x=>`<div class="card"><b>${pname(x.key)}</b> × ${x.n} ${x.cat?'✅ no acervo':'<span class="badge">🖨️ imprimir</span>'} <button class="b g" data-s1="${x.key}" style="padding:2px 8px">⬇️ STL</button>${tech(x.w,x.l,x.t)}</div>`).join('')}}
+  pt.map(x=>`<div class="card"><b>${pname(x.key)}</b> × ${x.n} ${x.cat?'✅ no acervo':'<span class="badge">🖨️ imprimir</span>'} <button class="b g" data-s1="${x.key}" style="padding:2px 8px">⬇️ STL</button>${x.custom?`<p style="color:var(--mut);margin:4px 0">Peça do Estúdio Paramétrico: ${x.w}×${x.l} pinos de área. O STL vem completo do Estúdio (não entra no .zip dos blocos).</p>`:tech(x.w,x.l,x.t)}</div>`).join('')}}
 $('#body').onclick=e=>{const p=P(),t=e.target;let a;
  if(a=t.closest('[data-z]'))return stlZipDl(a.dataset.z=='cust');
- if(a=t.closest('[data-s1]')){const[w,l]=kw(a.dataset.s1);return stlOne(w,l,a.dataset.s1[0],+($('#ztol')?.value||.1),!!$('#zho')?.checked,false)}
- if(a=t.closest('[data-stl]')){const x=p.bricks[+a.dataset.stl];return stlDlg(x.w,x.l,x.t,.1,false)}
+ if(a=t.closest('[data-s1]')){if(a.dataset.s1[0]=='c')return askParent({t:'cpStl',id:+a.dataset.s1.slice(1)});const[w,l]=kw(a.dataset.s1);return stlOne(w,l,a.dataset.s1[0],+($('#ztol')?.value||.1),!!$('#zho')?.checked,false)}
+ if(a=t.closest('[data-stl]')){const x=p.bricks[+a.dataset.stl];if(x.t=='c')return askParent({t:'cpStl',id:x.cp});return stlDlg(x.w,x.l,x.t,.1,false)}
  if(a=t.closest('[data-m]')){const m=a.dataset.m,i=+m.slice(2);if(m[0]=='r'){p.bricks.splice(i,1);S.n=Math.min(S.n,p.bricks.length)}else{const j=m[0]=='u'?i-1:i+1;if(j>=0&&j<p.bricks.length)[p.bricks[i],p.bricks[j]]=[p.bricks[j],p.bricks[i]]}save();build();return render()}
  if(a=t.closest('[data-k]')){const k=a.dataset.k;fw.value=k[1];fl.value=k.slice(3);ft.value=k[0];return}
+ if((a=t.closest('[data-f]'))&&a.dataset.f=='cp'){S.cpAt={x:+fx.value,y:+fy.value,z:+fz.value,c:+fc.value};return askParent({t:'cpPick'})}
  if(a=t.closest('[data-f]')){const w=+fw.value,l=+fl.value,tt=ft.value;if(a.dataset.f=='stl')return stlDlg(w,l,tt,+ftol.value,fho.checked);
   p.bricks.push(B(w,l,tt,+fx.value,+fy.value,+fz.value,+fc.value));S.n=p.bricks.length;save();build();return render()}
  if(a=t.closest('[data-i]')&&!t.matches('input'))show(+a.dataset.i+1,1)};
@@ -137,6 +153,14 @@ function report(){const p=P();if(!p)return;const stride=Math.max(1,Math.ceil(p.b
 addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==parent)return;const m=e.data||{};
  if(m.t==='open'){if(S.cur==m.id&&BM.get(m.id))return;open_(m.id)}
  if(m.t==='report'){if(!BM.get(m.id))return;if(S.cur!=m.id)open_(m.id);report()}
+ // malha de uma peça custom (pedida por needMesh) ou peça escolhida para entrar no projeto
+ if(m.t==='cpMesh'||m.t==='cpAdd'){const cm=m.mesh;if(!cm||!Array.isArray(cm.tris))return;CPW.delete(m.id);CPM.set(m.id,cm);
+  if(m.t==='cpAdd'){const p=P();if(!p)return;const at={...(S.cpAt||{x:0,y:0,z:0,c:0})},fw=Math.max(1,Math.min(40,cm.w)),fl=Math.max(1,Math.min(40,cm.l));
+   // não entra dentro do modelo: sobe até o topo do que já estiver nesse ponto
+   for(const b of p.bricks)if(at.x<b.x+b.w&&b.x<at.x+fw&&at.z<b.z+b.l&&b.z<at.z+fl)at.y=Math.max(at.y,topY(b));p.bricks.push({t:'c',cp:m.id,cn:String(cm.name||'Peça custom').slice(0,60),w:Math.max(1,Math.min(40,cm.w)),l:Math.max(1,Math.min(40,cm.l)),hp:Math.max(1,Math.min(60,Math.ceil(cm.h/3.2-.05))),x:at.x,y:at.y,z:at.z,c:at.c,n:''});
+   S.n=p.bricks.length;save()}
+  if(P()){build();render()}return}
+ if(m.t==='cpFail'){CPW.delete(m.id);return}
  if(m.t==='refresh'){S.ps=BM.list();if(S.cur&&!BM.get(S.cur))return welcome();if(S.cur){ui();render()}else welcome()}});
 welcome();
 try{parent!==window&&parent.postMessage({t:'ready'},location.origin)}catch(e){}

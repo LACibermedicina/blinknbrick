@@ -159,3 +159,14 @@ def test_scrub_removes_secrets():
     import errlog
     s = errlog.scrub("key sk_test_1234567890abcdef, mp APP_USR-1234567890123456789012-abc, postgresql://blink:pw@db/x, api_key=abc123456")
     assert "1234567890abcdef" not in s and "APP_USR-***" in s and "blink:pw" not in s and "abc123456" not in s
+
+
+def test_clean_project_keeps_custom_parts():
+    p = main.clean_project({"name": "Com personagem", "bricks": [
+        {"w": 2, "l": 4, "t": "b", "x": 0, "y": 0, "z": 0, "c": 1},
+        {"w": 3, "l": 2, "t": "c", "cp": 42, "hp": 13, "cn": "Eu em bloquinho", "x": 0, "y": 3, "z": 0, "c": 2, "extra": "x"},
+        {"w": 2, "l": 2, "t": "c", "cp": 0, "x": 0, "y": 0, "z": 0}]})
+    b0, b1, b2 = p["bricks"]
+    assert b0["t"] == "b" and "cp" not in b0
+    assert (b1["t"], b1["cp"], b1["hp"], b1["cn"]) == ("c", 42, 13, "Eu em bloquinho") and "extra" not in b1
+    assert b2["t"] == "b"  # sem id de peça válido vira tijolo comum

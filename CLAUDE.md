@@ -19,6 +19,8 @@ antes de escrever código. Resumo do que já está implementado e não pode regr
   "Sistema de Encaixe Padrão 8mm", "Bloco Paramétrico Customizado", "Peça Compatível".
 - **Áreas separadas na UI**: 🗺️ Planejamento Virtual (referência externa) × 🛠️ Estúdio Paramétrico (geração 3D).
 - **Personagens** com proporções próprias (avatar: cabeça grande com antena, corpo curto; sem pele amarela clássica).
+- **Personagem a partir de foto** (`figure` em `mesh.js`): a foto é analisada só no navegador e nunca é enviada; a peça guarda
+  só cores e estilo (`backend/market.py → clean_figure`, e o servidor recusa imagem nesse tipo). Consentimento obrigatório antes de abrir a foto.
 - **UGC**: aviso de responsabilidade antes de exportar/publicar (`UGC.ok`); `is_public`, `moderation_status`,
   `dmca_takedown_flag` em peças e projetos publicados; `POST /api/admin/takedown`.
 

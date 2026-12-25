@@ -1,5 +1,17 @@
 [
  {
+  "version": "0.9.0-alpha",
+  "date": "2026-12-25",
+  "title": "Peças custom nos projetos e personagens a partir de foto",
+  "items": [
+   "🧑 Personagem a partir de foto (Estúdio Paramétrico): escolha uma foto e o app sugere as cores de pele, cabelo e roupa e o tipo de cabelo; corrija tocando na foto ou no seletor, e marque óculos, barba, boné e base de encaixe 2×2.",
+   "A foto é analisada só no navegador: não é enviada nem guardada. O personagem tem as proporções do blinknbrick (cabeça grande com antena, corpo curto) e guarda apenas cores e estilo. É preciso confirmar a autorização da pessoa da foto.",
+   "Personagens aparecem coloridos na prévia, nas miniaturas, no Planejamento Virtual, na Mesa de Montagem e nos projetos; o STL sai em uma peça só, pronto para imprimir.",
+   "🧱 BrickMaster: aba Peças → 🧩 Escolher peça custom… coloca peças do Estúdio (suas e compartilhadas) e personagens no projeto, com passo, manual e STL (baixado do Estúdio). A peça sobe sozinha para cima do que já estiver no ponto escolhido.",
+   "Termos e Privacidade atualizados (regras do personagem por foto): será pedido um novo aceite."
+  ]
+ },
+ {
   "version": "0.8.3-alpha",
   "date": "2026-12-22",
   "title": "Pagamento igual ao APPET",

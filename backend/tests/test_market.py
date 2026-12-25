@@ -270,3 +270,19 @@ def test_checkout_falls_back_when_pmc_missing(client, monkeypatch):
     assert calls[0]["payment_method_configuration"] == "pmc_x" and "payment_method_configuration" not in calls[1]
     assert market.PMC == ""  # não tenta de novo
     assert calls[1]["metadata[app]"] == "blinknbrick" and calls[1]["ui_mode"] == "form"
+
+
+def test_figure_part_keeps_only_colors_and_style(client):
+    """Personagem a partir de foto: o servidor guarda só cores e estilo; foto nunca (nem escondida nos parâmetros)."""
+    h = user(client)
+    body = {"name": "Eu em bloquinho", "kind": "figure", "visibility": "private", "size_mm": [18, 16, 42], "grams": 3.3,
+            "params": {"skin": "#C68642", "hair": "#2b1b10", "top": "#ff0000", "style": "comprido", "glasses": 1, "h": 500,
+                       "foto": "data:image/jpeg;base64,AAAA", "face": [1, 2, 3], "bottom": "url(javascript:x)"}}
+    pid = client.post("/api/parts", headers=h, json=body).json()["id"]
+    p = client.get(f"/api/parts/{pid}", headers=h).json()
+    assert p["kind"] == "figure" and p["img"] is None
+    assert p["params"] == {"h": 120.0, "skin": "#c68642", "hair": "#2b1b10", "top": "#ff0000", "style": "comprido",
+                           "glasses": True, "beard": False, "cap": False, "base": True}
+    # com imagem é recusado (personagem não guarda foto)
+    r = client.post("/api/parts", headers=h, json=body | {"img": "data:image/png;base64,iVBORw0KGgo="})
+    assert r.status_code == 400

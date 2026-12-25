@@ -31,10 +31,11 @@ const CAT=(()=>{
  const cpId=p=>{const m=/^cp:(\d+)$/.exec(p||'');return m?+m[1]:null};
  async function custom(id){if(customs.has(id))return customs.get(id);const pr=(async()=>{const part=await api('/api/parts/'+id),raw=await P3.tris(part),b=MESH.bounds(raw);
   const o=[(b.lo[0]+b.hi[0])/2,(b.lo[1]+b.hi[1])/2,b.lo[2]],sz=b.size,w=Math.max(1,Math.round(sz[0]/CP)),l=Math.max(1,Math.round(sz[1]/CP));let tris,simple=false;
-  if(raw.length<=MAXT)tris=raw.map(t=>t.map(v=>[v[0]-o[0],v[1]-o[1],v[2]-o[2]]));
+  if(raw.length<=MAXT){tris=raw.map(t=>t.map(v=>[v[0]-o[0],v[1]-o[1],v[2]-o[2]]));if(raw.hex)tris.hex=raw.hex}
   else{simple=true;const hx=sz[0]/2,hy=sz[1]/2,h=sz[2],v=(i,j,k)=>[i?hx:-hx,j?hy:-hy,k?h:0],q=(a,b,c,d)=>[[a,b,c],[a,c,d]];
    tris=[...q(v(0,0,0),v(0,1,0),v(1,1,0),v(1,0,0)),...q(v(0,0,1),v(1,0,1),v(1,1,1),v(0,1,1)),...q(v(0,0,0),v(1,0,0),v(1,0,1),v(0,0,1)),...q(v(0,1,0),v(0,1,1),v(1,1,1),v(1,1,0)),...q(v(0,0,0),v(0,0,1),v(0,1,1),v(0,1,0)),...q(v(1,0,0),v(1,1,0),v(1,1,1),v(1,0,1))]}
-  return{tris,col:new Uint16Array(tris.length).fill(16),w,l,h:sz[2],ref:false,custom:true,simple,noCull:true,name:part.name,author:part.author}})();
+  // personagem: cada triângulo com a própria cor (pele, cabelo, roupa…); demais peças: a cor escolhida na montagem (16)
+  return{tris,col:tris.hex?tris.hex.slice():new Uint16Array(tris.length).fill(16),w,l,h:sz[2],ref:false,custom:true,simple,noCull:true,name:part.name,author:part.author}})();
   customs.set(id,pr);pr.catch(()=>customs.delete(id));return pr}
  // a categoria "Peças customizadas" do catálogo: as compartilhadas por todos e as suas
  const customList=(q='',off=0,scope='all')=>api('/api/parts?'+new URLSearchParams({scope,q,limit:60,offset:off}));

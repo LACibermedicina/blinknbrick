@@ -4,7 +4,7 @@
    toast, applyLang e openWin de app.js, BM (bm-core.js), MESH (mesh.js), V3D (view3d.js) e QR (qr.js). */
 const KINDS={block:['🧱','Bloco Paramétrico Customizado'],plate:['📐','Placa com furos'],cylinder:['⚪','Cilindro'],tube:['⭕','Bucha / tubo'],brick:['🧱','Bloco (versão anterior)'],
  relief:['🏔️','Foto em relevo'],litho:['💡','Litofania'],cartoon:['🎨','Cartoon 3D'],silhouette:['✂️','Silhueta'],stl:['📦','STL enviado'],
- slope_window:['🏠','Rampa com janela'],hinge_plate:['🔗','Placa articulada']};
+ slope_window:['🏠','Rampa com janela'],hinge_plate:['🔗','Placa articulada'],figure:['🧑','Personagem (a partir de foto)']};
 const OSTATUS={requested:['🕓','Aguardando orçamento'],quoted:['💬','Orçamento recebido'],accepted:['🔒','Pago (créditos reservados)'],printing:['🖨️','Imprimindo'],
  ready:['📦','Pronto para entrega'],delivered:['✅','Entregue'],declined:['🚫','Recusado'],cancelled:['✖️','Cancelado']};
 const FIELDS={
@@ -18,7 +18,25 @@ const FIELDS={
  cartoon:[['w','Largura (mm)',10,300,1],['base','Base (mm)',.4,10,.1],['step','Altura por cor (mm)',.2,5,.1]],
  silhouette:[['w','Largura (mm)',10,300,1],['h','Espessura (mm)',.4,50,.1]],
  slope_window:[['tol','Folga do contorno (mm)',0,.3,.05],['winw','Largura da janela (mm)',4,11,.1],['winl','Altura da janela (mm)',3,9,.1]],
- hinge_plate:[['tol','Folga do contorno (mm)',0,.3,.05],['clear','Folga do pino (mm)',.2,.6,.05]],stl:[]};
+ hinge_plate:[['tol','Folga do contorno (mm)',0,.3,.05],['clear','Folga do pino (mm)',.2,.6,.05]],stl:[],
+ figure:[['h','Altura total (mm)',30,120,1]]};
+/* ---------- personagem a partir de foto: a foto é analisada só aqui no navegador e nunca sai dele ----------
+   Da foto saem apenas cores (pele, cabelo, roupa) e uma sugestão de cabelo; o personagem tem as proporções do blinknbrick. */
+const FIG_COLORS=[['skin','Pele'],['hair','Cabelo / barba'],['top','Roupa (cima)'],['bottom','Calça / saia'],['shoes','Sapatos'],['accent','Detalhe (antena, boné, base)']];
+const FIG_STYLES=[['curto','Curto'],['comprido','Comprido'],['coque','Coque'],['cacheado','Cacheado'],['careca','Sem cabelo']];
+const toHex=([r,g,b])=>'#'+[r,g,b].map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join('');
+// mediana de cada canal numa região (frações da imagem): resiste a reflexos e sombras
+function regionColor(px,x0,y0,x1,y1){const {width:w,height:h,data:d}=px,R=[],G=[],B=[];
+ for(let y=Math.floor(y0*h);y<Math.ceil(y1*h);y++)for(let x=Math.floor(x0*w);x<Math.ceil(x1*w);x++){const k=4*(y*w+x);R.push(d[k]);G.push(d[k+1]);B.push(d[k+2])}
+ const med=a=>{a.sort((p,q)=>p-q);return a[a.length>>1]||0};return[med(R),med(G),med(B)]}
+const cdist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+// retrato com a pessoa mais ou menos centralizada: rosto ~30–42% da altura, cabelo no alto, roupa embaixo
+function figAnalyze(img){const px=P3.pixels(img,220),{width:w,height:h}=px,tall=h/w>1.6,bg=regionColor(px,0,0,.12,.12);
+ const skin=regionColor(px,.42,tall?.12:.3,.58,tall?.18:.42),hairTop=regionColor(px,.38,tall?.03:.08,.62,tall?.07:.16),
+  sides=[regionColor(px,.2,tall?.16:.4,.3,tall?.26:.6),regionColor(px,.7,tall?.16:.4,.8,tall?.26:.6)],
+  top=regionColor(px,.3,tall?.3:.72,.7,tall?.45:.9),bottom=tall?regionColor(px,.35,.62,.65,.8):null,shoes=tall?regionColor(px,.3,.93,.7,.99):null;
+ const bald=cdist(hairTop,skin)<38||cdist(hairTop,bg)<26,long=!bald&&sides.every(c=>cdist(c,hairTop)<45&&cdist(c,bg)>30);
+ return{skin:toHex(skin),hair:toHex(bald?[60,42,30]:hairTop),top:toHex(top),...(bottom?{bottom:toHex(bottom)}:{}),...(shoes?{shoes:toHex(shoes)}:{}),style:bald?'careca':long?'comprido':'curto'}}
 const DRAW_KINDS=['block','plate','cylinder','tube'],PHOTO_KINDS=['relief','litho','cartoon','silhouette'];
 const PHOTO_MAX={relief:200,litho:220,cartoon:180,silhouette:260};
 
@@ -112,6 +130,7 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
   C=seed||{kind:null,params:{},name:'',descr:'',vis:'private',opts:{colors:4,outline:true,threshold:null,invert:false}};
   if(!C.kind){pp.innerHTML=`<h4 style="margin:4px 0">📐 A partir de desenho técnico ou medidas</h4><div class="kpick">${DRAW_KINDS.map(k=>`<button data-k="${k}"><i class="no-tr">${KINDS[k][0]}</i>${KINDS[k][1]}</button>`).join('')}<button data-k="ai"><i class="no-tr">🤖</i>Ler desenho técnico (foto ou scan) com IA</button></div>
    <h4 style="margin:10px 0 4px">📷 A partir de uma foto</h4><div class="kpick">${PHOTO_KINDS.map(k=>`<button data-k="${k}"><i class="no-tr">${KINDS[k][0]}</i>${KINDS[k][1]}</button>`).join('')}</div>
+   <h4 style="margin:10px 0 4px">🧑 Personagem a partir de foto de pessoa</h4><div class="kpick"><button data-k="figure"><i class="no-tr">🧑</i>Personagem customizado (cores e estilo da foto)</button></div>
    <h4 style="margin:10px 0 4px">📦 Peça já digitalizada</h4><div class="kpick"><button data-k="stl"><i class="no-tr">📦</i>Enviar arquivo STL (até 8 MB)</button></div>
    <p class="hint">Fotos: relevo (claro = alto), litofania (para ver contra a luz), cartoon (cada cor vira um degrau: troque o filamento por altura) e silhueta (recorta o contorno escuro).</p>`;
    return applyLang(pp)}
@@ -126,16 +145,35 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
     ${k==='relief'?`<label class="ck"><input type="checkbox" data-f="invert"${C.params.invert?' checked':''}> Inverter (escuro = alto)</label>`:''}
     ${k==='cartoon'?`<label>Cores<input type="number" data-o="colors" min="2" max="8" step="1" value="${C.opts.colors}"></label><label class="ck"><input type="checkbox" data-o="outline"${C.opts.outline?' checked':''}> Contorno</label>`:''}
     ${k==='silhouette'?`<label>Limiar (0–100, vazio = automático)<input type="number" data-o="threshold" min="0" max="100" step="1" value="${C.opts.threshold==null?'':Math.round(C.opts.threshold*100)}"></label><label class="ck"><input type="checkbox" data-o="invert"${C.opts.invert?' checked':''}> Figura clara em fundo escuro</label>`:''}</div>
+    ${k==='figure'?figUI():''}
     ${k==='plate'?`<h4 style="margin:8px 0 2px">Furos passantes <span class="hint">(centro medido do canto inferior esquerdo)</span></h4><div id="p3h"></div><button class="b g" data-p3="hole">➕ Furo</button>`:''}
     <label class="fld"><span>Nome</span><input id="p3n" maxlength="60" class="no-tr" value="${esc(C.name)}"></label>
     <label class="fld"><span>Descrição</span><textarea id="p3d" rows="2" maxlength="600" class="no-tr">${esc(C.descr)}</textarea></label>
     <label class="fld"><span>Quem vê</span><select id="p3v"><option value="private">🔒 Só eu (e o impressor dos meus pedidos)</option><option value="public"${C.vis==='public'?' selected':''}>🌐 Compartilhar no catálogo público (todos os usuários)</option></select></label>
     <div class="bar"><button class="b k" data-p3="save">💾 Salvar na base</button><button class="b g" data-p3="dl">⬇️ STL</button>${k==='cartoon'?'<button class="b g" data-p3="layers">🎨 STL por cor (.zip)</button>':''}</div><p id="p3m" class="hint"></p></div></div>`;
   v3=V3D.mount($('canvas',pp),[],{color:'#c8c2b4'});holes();applyLang(pp);
-  if(photo&&C.processed)showImg();rebuild(0)}
+  if(photo&&C.processed)showImg();if(k==='figure')figPhoto();rebuild(0)}
  function holes(){const h=$('#p3h',pp);if(!h)return;const H=C.params.holes||(C.params.holes=[]);
   h.innerHTML=H.length?H.map((o,i)=>`<div class="bar hrow"><label>x<input type="number" step=".1" data-h="${i}" data-hk="x" value="${o.x}"></label><label>y<input type="number" step=".1" data-h="${i}" data-hk="y" value="${o.y}"></label><label>Ø<input type="number" step=".1" data-h="${i}" data-hk="d" value="${o.d}"></label><button class="b" style="background:#c0392b" data-hx="${i}" aria-label="Remover furo">✖</button></div>`).join(''):'<p class="hint">Sem furos.</p>'}
  function showImg(){const i=$('#p3img',pp);if(i&&C.img)i.src=C.img}
+ function figUI(){const P=C.params;C.fpick=C.fpick||'skin';
+  return`<div class="note fgbox"><b>📷 Cores a partir de uma foto</b> <span class="hint">(opcional)</span>
+   <p class="hint">A foto é analisada só neste navegador: ela <b>não é enviada nem guardada</b>. A peça leva apenas as cores e o estilo escolhidos. O personagem segue as proporções do blinknbrick (cabeça grande com antena, corpo curto): não é um retrato da pessoa.</p>
+   <label class="ck"><input type="checkbox" id="fgok"${C.fok?' checked':''}> A foto é minha ou tenho autorização da pessoa (e do responsável legal, se ela tiver menos de 18 anos).</label>
+   <div class="bar"><button class="b g" data-p3="fphoto"${C.fok?'':' disabled'}>📷 Escolher foto</button><button class="b g" data-p3="fclear"${C.fimg?'':' hidden'}>🗑 Descartar foto</button></div>
+   <canvas id="fgc" class="fgc" hidden aria-label="Foto para conferir as cores (fica só no navegador)"></canvas>
+   <div class="fgpick">${FIG_COLORS.map(([k,l])=>`<label><button type="button" class="fgsw" data-p3="fpick" data-fk="${k}" aria-pressed="${C.fpick===k}" title="Escolher esta cor tocando na foto">🎯</button><input type="color" data-f="${k}" value="${esc(P[k])}" aria-label="${l}"><span>${l}</span></label>`).join('')}</div></div>
+   <div class="frm2"><label>Cabelo<select data-f="style">${FIG_STYLES.map(([v,l])=>`<option value="${v}"${P.style===v?' selected':''}>${l}</option>`).join('')}</select></label>
+    <label class="ck"><input type="checkbox" data-f="glasses"${P.glasses?' checked':''}> Óculos</label><label class="ck"><input type="checkbox" data-f="beard"${P.beard?' checked':''}> Barba</label>
+    <label class="ck"><input type="checkbox" data-f="cap"${P.cap?' checked':''}> Boné</label><label class="ck"><input type="checkbox" data-f="base"${P.base!==false?' checked':''}> Base de encaixe 2×2</label></div>`}
+ // mostra a foto (só na tela) e permite pegar a cor tocando nela
+ function figPhoto(){const cv=$('#fgc',pp),cl=$('[data-p3=fclear]',pp);if(!cv)return;cl&&(cl.hidden=!C.fimg);if(!C.fimg){cv.hidden=true;return}
+  const px=P3.pixels(C.fimg,260);cv.width=px.width;cv.height=px.height;cv.getContext('2d').putImageData(px,0,0);cv.hidden=false;
+  cv.onclick=e=>{const r=cv.getBoundingClientRect(),x=Math.round((e.clientX-r.left)/r.width*cv.width),y=Math.round((e.clientY-r.top)/r.height*cv.height),
+   d=cv.getContext('2d').getImageData(Math.max(0,x-2),Math.max(0,y-2),5,5).data,c=[0,1,2].map(i=>{let s=0;for(let k=i;k<d.length;k+=4)s+=d[k];return s/(d.length/4)});
+   C.params[C.fpick]=toHex(c);figSync();rebuild(0)}}
+ function figSync(){const P=MESH.cleanFigure(C.params);for(const [k] of FIG_COLORS){const i=$(`input[data-f="${k}"]`,pp);if(i)i.value=P[k]}
+  const st=$('select[data-f="style"]',pp);if(st)st.value=P.style;if(P.skin!==C.params.skin&&C.params.skin){C.params.skin=P.skin;msg('Tom de pele ajustado: o amarelo clássico de bonecos de montar não é usado.')}}
  function rebuild(ms=250){clearTimeout(timer);timer=setTimeout(()=>{const inf=$('#p3i',pp);if(!inf)return;
    try{if(C.kind==='stl')T=C.stlT||[];else if(PHOTO_KINDS.includes(C.kind)&&!C.processed){T=[];inf.textContent='Escolha uma foto para começar.';v3&&v3.set([]);return}
     else T=MESH.build(C.kind,C.params,C.processed);
@@ -164,7 +202,8 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
   catch(x){msg('⚠ '+ERR.msg(x))}}
 
  pp.oninput=e=>{const t=e.target;if(!C||!C.kind)return;
-  if(t.dataset.f){const f=t.dataset.f;C.params[f]=t.type==='checkbox'?t.checked:t.tagName==='SELECT'?t.value:t.value===''?undefined:+t.value;rebuild()}
+  if(t.dataset.f){const f=t.dataset.f;C.params[f]=t.type==='checkbox'?t.checked:t.tagName==='SELECT'||t.type==='color'?t.value:t.value===''?undefined:+t.value;rebuild()}
+  if(t.id==='fgok'){C.fok=t.checked;const b=$('[data-p3=fphoto]',pp);if(b)b.disabled=!t.checked}
   if(t.dataset.h!=null){C.params.holes[+t.dataset.h][t.dataset.hk]=+t.value;rebuild()}
   if(t.dataset.o){const o=t.dataset.o;C.opts[o]=t.type==='checkbox'?t.checked:o==='threshold'?(t.value===''?null:Math.min(1,Math.max(0,t.value/100))):+t.value;clearTimeout(C.pt);C.pt=setTimeout(process,300)}
   if(t.id==='p3n')C.name=t.value;if(t.id==='p3d')C.descr=t.value;if(t.id==='p3v')C.vis=t.value};
@@ -176,6 +215,11 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
    if(d.hx!=null){C.params.holes.splice(+d.hx,1);holes();return rebuild()}
    switch(d.p3){
     case 'new':return setTab('new');
+    case 'fphoto':{if(!$('#fgok',pp)?.checked)return msg('Confirme antes que você tem autorização para usar a foto.');const f=await P3.pick('image/*');if(!f)return;
+     const url=await P3.readURL(f),img=await P3.img(url);C.fimg=img;Object.assign(C.params,figAnalyze(img));figPhoto();figSync();rebuild(0);
+     return msg('Cores sugeridas a partir da foto. Para corrigir uma cor, escolha-a abaixo da foto e toque no ponto da foto (ou use o seletor de cor).')}
+    case 'fpick':{C.fpick=d.fk;$$('[data-p3=fpick]',pp).forEach(b=>b.setAttribute('aria-pressed',b.dataset.fk===C.fpick));return}
+    case 'fclear':{C.fimg=null;figPhoto();return msg('Foto descartada (ela nunca foi enviada).')}
     case 'back':return tab==='mine'?mine():list();
     case 'more':return list(true);
     case 'kinds':kill();return creator();

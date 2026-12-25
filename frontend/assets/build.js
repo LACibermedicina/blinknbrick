@@ -69,7 +69,7 @@ function mod(el){
   idx.sort((a,b)=>D[b]-D[a]);picks={SX,idx,src,n};
   for(const t of idx){const it=src[t],i=O[t],N=it._n;let nx=N[i*3],ny=N[i*3+1],nz=N[i*3+2];if(nx*dx+ny*dy+nz*dz>0){nx=-nx;ny=-ny;nz=-nz} // dupla face
    const lit=Math.max(0,(nx*L[0]+ny*L[1]+nz*L[2])/Ll),code=it._m.col[i],cid=code===16?it.c:code,ghost=it===S.ghost;
-   let hex=CAT.rgb(cid);if(it===S.sel)hex=mix(hex,'#3b82f6',.45);if(ghost&&it.bad)hex='#e74c3c';
+   let hex=typeof cid==='string'?cid:CAT.rgb(cid);if(it===S.sel)hex=mix(hex,'#3b82f6',.45);if(ghost&&it.bad)hex='#e74c3c';
    if(it._m.ref&&!ghost)hex=mix(hex,'#9aa5b1',.5);const a=ghost?.55:it._m.ref?.42:CAT.isTrans(cid)?.6:1;g.fillStyle=fill(hex,lit,a);g.strokeStyle=a<1?'transparent':g.fillStyle;g.lineWidth=.7;
    g.beginPath();g.moveTo(SX[t*6],SX[t*6+1]);g.lineTo(SX[t*6+2],SX[t*6+3]);g.lineTo(SX[t*6+4],SX[t*6+5]);g.closePath();g.fill();if(a===1)g.stroke()}
   stat.textContent=`${S.items.length} peças${S.sel?` · selecionada: ${S.sel.n||S.sel.p}${S.sel._m&&S.sel._m.ref?' (referência visual)':''}`:''}${S.armed?` · colocando: ${S.armed.n||S.armed.p} (Esc para parar)`:''}`;

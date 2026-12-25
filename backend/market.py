@@ -53,7 +53,27 @@ def _packs(raw: str) -> dict[str, dict]:
 
 
 PACKS = _packs(os.getenv("CREDIT_PACKS", "20:2000,50:4800,100:9000"))
-PART_KINDS = {"plate", "cylinder", "tube", "brick", "relief", "litho", "cartoon", "silhouette", "stl", "slope_window", "hinge_plate", "block"}
+PART_KINDS = {"plate", "cylinder", "tube", "brick", "relief", "litho", "cartoon", "silhouette", "stl", "slope_window", "hinge_plate", "block", "figure"}
+FIG_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+FIG_STYLES = {"curto", "comprido", "coque", "cacheado", "careca"}
+
+
+def clean_figure(p: dict) -> dict:
+    """Personagem: só cores (#rrggbb), estilo e opções. Nada da foto nem do rosto da pessoa chega ao servidor."""
+    out = {}
+    try:
+        out["h"] = max(30.0, min(120.0, float(p.get("h", 44))))
+    except (TypeError, ValueError):
+        out["h"] = 44.0
+    for k in ("skin", "hair", "top", "bottom", "shoes", "accent"):
+        v = str(p.get(k, ""))
+        if FIG_HEX.match(v):
+            out[k] = v.lower()
+    out["style"] = p.get("style") if p.get("style") in FIG_STYLES else "curto"
+    for k in ("glasses", "beard", "cap"):
+        out[k] = bool(p.get(k))
+    out["base"] = p.get("base") is not False
+    return out
 IMG_KINDS = {"relief", "litho", "cartoon", "silhouette"}
 TECHS = {"FDM", "SLA", "SLS", "outra"}
 DELIVERY = {"retirada", "entrega", "correio"}
@@ -434,6 +454,8 @@ async def part_add(b: PartIn, c=Depends(core.need("builder"))):
     if ref and await catalog.is_protected(ref):
         raise HTTPException(403, "Item protegido: só referência visual de planejamento (exportação 3D indisponível)")
     b.params.pop("ref", None)  # o motor 3D não fica vinculado ao código da peça
+    if b.kind == "figure":
+        b.params = clean_figure(b.params)
     params = json.dumps(b.params, ensure_ascii=False)
     if len(params) > 20_000:
         raise HTTPException(413, "Parâmetros grandes demais")

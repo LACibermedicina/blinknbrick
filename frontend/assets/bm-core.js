@@ -26,7 +26,9 @@ const int=(v,lo,hi,d)=>{v=Math.round(+v);return Number.isFinite(v)?Math.min(hi,M
 function clean(p){ // nunca confia em dados de fora (arquivo ou amigo): reconstrói só campos conhecidos
  if(!p||typeof p!=='object'||!Array.isArray(p.bricks))throw new Error('Arquivo não é um projeto BnBrick válido.');
  if(p.bricks.length>MAXBRICKS)throw new Error('Projeto grande demais.');
- const bricks=p.bricks.filter(b=>b&&typeof b==='object').map(b=>({w:int(b.w,1,16,1),l:int(b.l,1,16,1),t:b.t==='p'?'p':'b',x:int(b.x,0,999,0),y:int(b.y,0,9999,0),z:int(b.z,0,999,0),c:int(b.c,0,COL.length-1,0),n:String(b.n??'').replace(/[\u0000-\u001f\u007f]/g,'').slice(0,300)}));
+ // t: 'b' tijolo, 'p' placa, 'c' peça customizada do Estúdio Paramétrico (cp = id da peça, hp = altura em placas, cn = nome)
+ const bricks=p.bricks.filter(b=>b&&typeof b==='object').map(b=>{const t=b.t==='p'?'p':b.t==='c'&&int(b.cp,0,1e9,0)>0?'c':'b',o={w:int(b.w,1,16,1),l:int(b.l,1,16,1),t,x:int(b.x,0,999,0),y:int(b.y,0,9999,0),z:int(b.z,0,999,0),c:int(b.c,0,COL.length-1,0),n:String(b.n??'').replace(/[\u0000-\u001f\u007f]/g,'').slice(0,300)};
+  if(t==='c')Object.assign(o,{w:int(b.w,1,40,1),l:int(b.l,1,40,1),cp:int(b.cp,1,1e9,1),hp:int(b.hp,1,60,3),cn:String(b.cn??'Peça custom').replace(/[\u0000-\u001f\u007f]/g,'').slice(0,60)});return o});
  const emo=Array.from(String(p.emo??'')).slice(0,2).join('')||'🧱';
  return{name:cleanName(p.name)||'Projeto importado',desc:String(p.desc??'').replace(/[\u0000-\u001f\u007f]/g,'').slice(0,300),emo,bricks}}
 function serialize(p){return JSON.stringify({format:MAGIC,version:1,app:'blinknbrick',created:new Date().toISOString(),project:clean(p)},null,1)}
@@ -54,7 +56,7 @@ const create=d=>add(gen(d));
 /* ---------- grafo de dependência dos passos (SOMENTE LEITURA: ilustra, não edita) ----------
    Cada peça do projeto é um passo. Um passo depende de outro quando a peça dele se apoia em cima da peça do outro
    (base de uma ficha encostando na face de cima, com área de sobreposição). Colunas = rodadas de montagem. */
-const topY=b=>b.y+(b.t==='b'?3:1),pieceName=b=>(b.t==='b'?'Tijolo ':'Placa ')+Math.min(b.w,b.l)+'x'+Math.max(b.w,b.l);
+const topY=b=>b.y+(b.t==='b'?3:b.t==='c'?b.hp:1),pieceName=b=>b.t==='c'?'🧩 '+b.cn:(b.t==='b'?'Tijolo ':'Placa ')+Math.min(b.w,b.l)+'x'+Math.max(b.w,b.l);
 const GCAP=400,mean=(l,row)=>l.reduce((s,i)=>s+row[i],0)/(l.length||1);
 function graphModel(all){
  const bs=all.slice(0,GCAP),n=bs.length,E=[],up=bs.map(()=>[]),dn=bs.map(()=>[]);
@@ -106,12 +108,14 @@ function graphView(el,p,o={}){
 
 /* ---------- lista de peças, STL e ZIP (sem dependências: servem ao BrickMaster e à Comunidade) ---------- */
 const CAT=new Set('b1x1 b1x2 b1x3 b1x4 b2x2 b2x3 b2x4 b2x6 p1x1 p1x2 p1x4 p2x2 p2x4 p2x6'.split(' '));
-const partKey=b=>b.t+Math.min(b.w,b.l)+'x'+Math.max(b.w,b.l);
+const partKey=b=>b.t==='c'?'c'+b.cp:b.t+Math.min(b.w,b.l)+'x'+Math.max(b.w,b.l);
 const keyDims=k=>{const [a,b]=k.slice(1).split('x');return[+a,+b]};
-const partName=k=>(k[0]==='b'?'Tijolo ':'Placa ')+k.slice(1);
-const fileSafe=k=>(k[0]==='b'?'Tijolo_':'Placa_')+k.slice(1);
+const CNAME={};// nomes das peças customizadas vistas no projeto (cp → nome)
+const partName=k=>k[0]==='c'?'🧩 '+(CNAME[k.slice(1)]||'Peça custom #'+k.slice(1)):(k[0]==='b'?'Tijolo ':'Placa ')+k.slice(1);
+const fileSafe=k=>k[0]==='c'?'Custom_'+k.slice(1):(k[0]==='b'?'Tijolo_':'Placa_')+k.slice(1);
 function parts(p){const m=new Map();for(const b of p.bricks){const k=partKey(b);let e=m.get(k);
- if(!e){e={key:k,t:b.t,w:Math.min(b.w,b.l),l:Math.max(b.w,b.l),n:0,cols:{},cat:CAT.has(k)};m.set(k,e)}e.n++;e.cols[b.c]=(e.cols[b.c]||0)+1}
+ if(b.t==='c')CNAME[b.cp]=b.cn;
+ if(!e){e={key:k,t:b.t,w:Math.min(b.w,b.l),l:Math.max(b.w,b.l),n:0,cols:{},cat:CAT.has(k),...(b.t==='c'?{cp:b.cp,cn:b.cn,custom:true}:{})};m.set(k,e)}e.n++;e.cols[b.c]=(e.cols[b.c]||0)+1}
  return[...m.values()].sort((a,b)=>a.t.localeCompare(b.t)||a.w-b.w||a.l-b.l)}
 const PITCH=8,HB=9.6,HP=3.2,SR=2.4,SH=1.7,SEG=32;
 // triângulos [[x,y,z]×3] em mm, Z para cima, centrado em X/Y; tol = folga por lado (encaixe por fricção); hollow = parede 1,5 mm e topo 1 mm
@@ -146,7 +150,7 @@ function zip(files){const enc=new TextEncoder(),out=[],cen=[],d=new Date();let o
  const cs=cen.reduce((s,x)=>s+x.length,0),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
  return new Blob([...out,...cen,new Uint8Array(e.buffer)],{type:'application/zip'})}
 // um .stl (binário) por tipo de peça do projeto + LEIA-ME; o=>{tol,hollow,onlyCustom}
-function stlZip(p,o={}){const tol=Math.min(.5,Math.max(0,+o.tol??.1)),enc=new TextEncoder(),ps=parts(p).filter(x=>!o.onlyCustom||!x.cat);
+function stlZip(p,o={}){const tol=Math.min(.5,Math.max(0,+o.tol??.1)),enc=new TextEncoder(),ps=parts(p).filter(x=>!x.custom&&(!o.onlyCustom||!x.cat)); // customizadas: STL no Estúdio
  const files=ps.map(x=>({name:fileSafe(x.key)+'.stl',data:stlBin(stlTris(x.w,x.l,x.t,tol,!!o.hollow))}));
  const rd=`blinknbrick - pecas em STL do projeto "${p.name}"\n\nUnidade: mm. Z para cima. Bloco Parametrico Customizado (Sistema de Encaixe Padrao 8mm). Folga: ${tol} mm por lado; chanfro de base contra pe de elefante${o.hollow?'; pecas ocas com nervuras de retencao proprias':'; pecas macicas'}.\n\n`+
   ps.map(x=>`${fileSafe(x.key)}.stl  -  precisa de ${x.n} unidade(s)${x.cat?' (peca do acervo padrao)':' (peca customizada)'}`).join('\n')+
@@ -154,7 +158,7 @@ function stlZip(p,o={}){const tol=Math.min(.5,Math.max(0,+o.tol??.1)),enc=new Te
  return zip([...files,{name:'LEIA-ME.txt',data:enc.encode(rd)}])}
 
 /* ---------- prévia isométrica em SVG (vale para qualquer projeto, sem WebGL) ---------- */
-function iso(p,o={}){const bs=(p&&p.bricks||[]).slice(0,600).map(b=>({...b,h:b.t==='b'?3:1})).sort((a,b)=>a.y-b.y||(a.x+a.w+a.z+a.l)-(b.x+b.w+b.z+b.l));
+function iso(p,o={}){const bs=(p&&p.bricks||[]).slice(0,600).map(b=>({...b,h:b.t==='b'?3:b.t==='c'?b.hp:1})).sort((a,b)=>a.y-b.y||(a.x+a.w+a.z+a.l)-(b.x+b.w+b.z+b.l));
  if(!bs.length)return'';const K=10,PX=(x,y,z)=>[(x-z)*.866*K,((x+z)*.5-y*.4)*K],studs=bs.length<=250;
  const shade=(hx,f)=>'#'+[1,3,5].map(i=>Math.round(parseInt(hx.slice(i,i+2),16)*f).toString(16).padStart(2,'0')).join('');
  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9,s='';const pt=a=>{for(const[x,y]of a){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}return a.map(q=>q[0].toFixed(1)+','+q[1].toFixed(1)).join(' ')};

@@ -29,7 +29,7 @@ const BINS=[
 
 const meshes=new Map();
 async function cpMesh(p){const id=CAT.cpId(p);if(!id)return null;const k='cp'+id;if(meshes.has(k))return meshes.get(k);const c=await CAT.custom(id);let out=c;
- if(c.tris.length>900){const w=c.w*P-.2,l=c.l*P-.2,b=lpBox(w,l,c.h);out={...c,tris:b,simple:true}}meshes.set(k,out);return out}
+ if(c.tris.length>900){const w=c.w*P-.2,l=c.l*P-.2,b=lpBox(w,l,c.h);out={...c,tris:b,col:null,simple:true}}meshes.set(k,out);return out}
 function lpBox(w,l,h){const x0=-w/2,y0=-l/2,v=(i,j,k)=>[i?x0+w:x0,j?y0+l:y0,k?h:0],q=(a,b,c,d)=>[[a,b,c],[a,c,d]];
  return[...q(v(0,0,0),v(0,1,0),v(1,1,0),v(1,0,0)),...q(v(0,0,1),v(1,0,1),v(1,1,1),v(0,1,1)),...q(v(0,0,0),v(1,0,0),v(1,0,1),v(0,0,1)),...q(v(0,1,0),v(0,1,1),v(1,1,1),v(1,1,0)),...q(v(0,0,0),v(0,0,1),v(0,1,1),v(0,1,0)),...q(v(1,0,0),v(1,1,0),v(1,1,1),v(1,0,1))]}
 function lp(m){const gx=m.gridX|0||1,gy=m.gridY|0||1,hu=m.heightUnits|0||3,iface=m.interfaceType==='slope45'&&gy>=2?'slope45':m.interfaceType==='smooth'?'smooth':m.interfaceType==='reference'?'ref':'studs',
@@ -147,12 +147,12 @@ function draw(){raf=0;if(!on)return;const w=Math.max(50,root.clientWidth),h=Math
   const nn=nrm(cr(sub(t[1],t[0]),sub(t[2],t[0])));
   // fundo e paredes de trás antes do conteúdo; paredes da frente depois (o pintor não mistura as duas)
   D[k]=!o?z+3*300:(o[0]*(e[0]-o[2])+o[1]*(e[1]-o[3])>0?z-3*90:z+3*90);K[k]=Math.abs(dot(nn,L));src[k]=b;col[k]=!o?mix(b.col,'#000000',.35):(hovBin()===b?mix(b.col,'#ffffff',.25):b.col);idx.push(k);k++}
- for(const o of list){const V=o._v,N=o._n,m=V.length/9,nc=o._m&&o._m.noCull,hex0=CAT.rgb(o.c),sel=o===S.sel,gh=o===S.ghost,hov=S.hover===o;
+ for(const o of list){const V=o._v,N=o._n,m=V.length/9,nc=o._m&&o._m.noCull,tc=o._m&&o._m.col&&typeof o._m.col[0]==='string'?o._m.col:null,hex0=CAT.rgb(o.c),sel=o===S.sel,gh=o===S.ghost,hov=S.hover===o;
   const hex=gh&&o.bad?'#e74c3c':sel?mix(hex0,'#3b82f6',.45):hov?mix(hex0,'#ffffff',.3):hex0;
   for(let i=0;i<m;i++){const cx=(V[i*9]+V[i*9+3]+V[i*9+6])/3-e[0],cy=(V[i*9+1]+V[i*9+4]+V[i*9+7])/3-e[1],cz=(V[i*9+2]+V[i*9+5]+V[i*9+8])/3-e[2];
    if(!nc&&N[i*3]*cx+N[i*3+1]*cy+N[i*3+2]*cz>0)continue; // face de trás
    let z=0,bad=false;for(let j=0;j<3;j++){const p=proj(V[i*9+j*3],V[i*9+j*3+1],V[i*9+j*3+2]);if(p[2]<NEAR)bad=true;SX[k*6+j*2]=p[0];SX[k*6+j*2+1]=p[1];z+=p[2]}if(bad)continue;
-   D[k]=z;K[k]=nc?Math.abs(N[i*3]*L[0]+N[i*3+1]*L[1]+N[i*3+2]*L[2]):Math.max(0,N[i*3]*L[0]+N[i*3+1]*L[1]+N[i*3+2]*L[2]);src[k]=o;col[k]=hex;idx.push(k);k++}}
+   col[k]=tc?(gh&&o.bad?'#e74c3c':sel?mix(tc[i],'#3b82f6',.45):hov?mix(tc[i],'#ffffff',.3):tc[i]):hex;D[k]=z;K[k]=nc?Math.abs(N[i*3]*L[0]+N[i*3+1]*L[1]+N[i*3+2]*L[2]):Math.max(0,N[i*3]*L[0]+N[i*3+1]*L[1]+N[i*3+2]*L[2]);src[k]=o;idx.push(k);k++}}
  idx.sort((a,b)=>D[b]-D[a]);picks={SX,idx,src};g.lineWidth=.6*d;
  for(const t of idx){const o=src[t],gh=o===S.ghost,a=gh?.55:(o.c!=null&&CAT.isTrans(o.c))?.6:1;
   g.fillStyle=shade(col[t],K[t],a);g.strokeStyle=a<1?'transparent':g.fillStyle;g.beginPath();g.moveTo(SX[t*6],SX[t*6+1]);g.lineTo(SX[t*6+2],SX[t*6+3]);g.lineTo(SX[t*6+4],SX[t*6+5]);g.closePath();g.fill();if(a===1)g.stroke()}

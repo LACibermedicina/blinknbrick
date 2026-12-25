@@ -3,7 +3,7 @@
    O aceite é versionado (LEGAL.TERMS_V, igual a TERMS_VERSION em backend/main.py): pedido na 1ª visita e a cada mudança,
    guardado no navegador e, com conta, registrado no servidor (POST /api/me/terms).
    Depende de app.js (api, LS, esc, $, $$, openWin, MODULES, applyLang) em tempo de execução. */
-const LEGAL={TERMS_V:'2026-12-08',info:null,log:null,
+const LEGAL={TERMS_V:'2026-12-25',info:null,log:null,
  async load(){if(!this.info)this.info=await fetch('/api/legal').then(r=>r.ok?r.json():null).catch(()=>null);
   if(!this.log)this.log=await fetch('assets/changelog.json').then(r=>r.json()).catch(()=>[]);return this},
  contact(){return this.info&&this.info.contact?`<a href="mailto:${esc(this.info.contact)}" class="no-tr">${esc(this.info.contact)}</a>`:'o canal de contato indicado na página do projeto'},
@@ -20,7 +20,7 @@ const LEGAL_DOCS=()=>[
  <h4>2. Conta e idade</h4>
  <p>Para criar conta você declara ter <b>18 anos ou mais</b> ou usar com <b>autorização e supervisão de pai, mãe ou responsável legal</b>, que responde pelos atos do menor. Compras de créditos e o cadastro como impressor são permitidos só a maiores de 18 anos. Você é responsável por manter a senha em sigilo e por tudo o que for feito com a sua conta.</p>
  <h4>3. Uso permitido</h4>
- <p>É proibido usar o serviço para: violar direitos de terceiros (autorais, de marca, de desenho industrial, de imagem); publicar conteúdo ilegal, ofensivo, discriminatório, sexual envolvendo menores ou que incentive violência; fabricar armas, peças de armas ou objetos destinados a causar dano; enganar outros usuários ou fraudar pagamentos e créditos; tentar invadir, sobrecarregar ou extrair dados do sistema de forma automatizada.</p>
+ <p>É proibido usar o serviço para: violar direitos de terceiros (autorais, de marca, de desenho industrial, de imagem); publicar conteúdo ilegal, ofensivo, discriminatório, sexual envolvendo menores ou que incentive violência; fabricar armas, peças de armas ou objetos destinados a causar dano; criar personagens a partir de fotos de pessoas sem a autorização delas (ou do responsável, no caso de menores) ou para ridicularizar, assediar ou enganar; enganar outros usuários ou fraudar pagamentos e créditos; tentar invadir, sobrecarregar ou extrair dados do sistema de forma automatizada.</p>
  <h4>4. Conteúdo do usuário</h4>
  <p>Projetos, peças, imagens, textos e mensagens que você cria continuam seus. Ao publicar algo como público, você concede ao blinknbrick uma licença gratuita, não exclusiva e revogável (ao despublicar) para exibir e distribuir esse conteúdo dentro da plataforma. <b>Você é o único responsável</b> pela originalidade e pelos direitos sobre o que insere, exporta ou publica.</p>
  <h4>5. Moderação</h4>
@@ -35,6 +35,7 @@ const LEGAL_DOCS=()=>[
  <li><b>Projetos, notas, peças, montagens e perfil/avatar</b> que você salva na nuvem — para oferecer o serviço.</li>
  <li><b>Comunidade</b>: projetos publicados, votos, amigos, mensagens do chat (o chat não é armazenado no servidor; circula em tempo real).</li>
  <li><b>Rede 3D</b>: dados de maker/impressor, modelo da impressora e <b>endereço</b>. O endereço exato é guardado para a operação, <b>nunca é mostrado</b> a outros usuários; o mapa exibe só uma posição aproximada.</li>
+ <li><b>Personagem a partir de foto</b>: a foto é analisada <b>só no seu navegador</b> e <b>não é enviada nem guardada</b>. A peça leva apenas as cores e o estilo escolhidos (sem rosto, medidas ou dados biométricos). Use só fotos suas ou de quem autorizou; de menores de 18 anos, com autorização do responsável.</li>
  <li><b>Créditos e pagamentos</b>: histórico de créditos. Dados de cartão são digitados diretamente no provedor de pagamento e <b>não passam nem ficam</b> no blinknbrick.</li>
  <li><b>Registros técnicos</b>: endereço IP e data/hora de acesso, guardados por 6 meses (Marco Civil, art. 15), e o registro do seu aceite destes Termos (versão e data). Quando algo falha, gravamos um registro técnico do erro (sem senhas nem chaves), vinculado à sua conta se você estiver logado, por até 6 meses, só para corrigir o problema.</li></ul>
  <h4>Com quem compartilhamos (operadores)</h4>

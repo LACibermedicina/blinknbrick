@@ -99,7 +99,51 @@ function cleanParams(kind,p){p=p&&typeof p==='object'?p:{};
    frame:num(p.frame,.4,2,1.2),depth:num(p.depth,.4,.9,.6),shift:num(p.shift,-2,2,0)};
   case 'hinge_plate':return{tol:num(p.tol,0,.3,.1),clear:num(p.clear,.2,.6,.35)};
   case 'stl':return{};
+  case 'figure':return cleanFigure(p);
   default:throw new Error('Tipo de peça desconhecido')}}
+/* ---------- personagem (proporções próprias do blinknbrick: cabeça grande com antena, corpo e pernas curtos) ----------
+   Só cores e opções de estilo; nada de foto, rosto ou medidas da pessoa. */
+const HAIR=['curto','comprido','coque','cacheado','careca'],HEX=/^#[0-9a-f]{6}$/i;
+const hexOr=(v,d)=>HEX.test(String(v||''))?String(v).toLowerCase():d;
+// a pele amarela clássica de bonecos de montar não é usada: cores muito perto dela viram um tom de pele natural
+function skinOf(v){const h=hexOr(v,'#e0ac8a'),n=parseInt(h.slice(1),16),r=n>>16&255,g=n>>8&255,b=n&255;
+ return(r>200&&g>170&&b<90&&Math.abs(r-g)<70)?'#e8b98f':h}
+function cleanFigure(p){return{h:num(p.h,30,120,44),skin:skinOf(p.skin),hair:hexOr(p.hair,'#3b2a1e'),top:hexOr(p.top,'#2d7ff9'),bottom:hexOr(p.bottom,'#2c3e50'),
+ shoes:hexOr(p.shoes,'#222222'),accent:hexOr(p.accent,'#ff8c1a'),style:HAIR.includes(p.style)?p.style:'curto',glasses:!!p.glasses,beard:!!p.beard,cap:!!p.cap,base:p.base!==false}}
+// regiões coloridas: [cor, lista de sólidos convexos fechados]. Não há união por CSG (sólidos sobrepostos são fechados um a um,
+// e os fatiadores os unem na impressão): malha sem arestas abertas e geração rápida
+function figureRegions(p){const s=p.h/44,B=p.base?3.2:0,box=(x0,y0,z0,x1,y1,z1)=>CSG.box(x0*s,y0*s,B+z0*s,x1*s,y1*s,B+z1*s),
+  cz=(x,y,z0,z1,r,seg=24)=>CSG.cylZ(x*s,y*s,B+z0*s,B+z1*s,r*s,seg),cy=(x,z,y0,y1,r,seg=20)=>CSG.cylY(x*s,B+z*s,y0*s,y1*s,r*s,seg),
+  oct=(w,d,z0,z1,c)=>(c=Math.min(c,(z1-z0)/2-.05,w/2-.05),CSG.prismXZ([[-w/2+c,z0],[w/2-c,z0],[w/2,z0+c],[w/2,z1-c],[w/2-c,z1],[-w/2+c,z1],[-w/2,z1-c],[-w/2,z0+c]].map(([x,z])=>[x*s,B+z*s]),-d/2*s,d/2*s)),
+  U=(...l)=>l.filter(Boolean),R=[];
+ // pés, pernas, tronco com ombros, braços, mãos, pescoço, cabeça octogonal e antena (a marca do personagem)
+ R.push([p.shoes,U(box(-5,-3.6,0,-.4,3,2.2),box(.4,-3.6,0,5,3,2.2))]);
+ R.push([p.bottom,U(box(-4.6,-2.2,2,-.6,2.4,9.4),box(.6,-2.2,2,4.6,2.4,9.4),box(-5,-2.6,8.6,5,2.8,10.4))]);
+ R.push([p.top,U(CSG.prismXZ([[-5,10],[5,10],[6.2,19],[-6.2,19]].map(([x,z])=>[x*s,B+z*s]),-3.1*s,3.3*s),box(-8.8,-1.6,11.4,-6,1.8,19),box(6,-1.6,11.4,8.8,1.8,19))]);
+ R.push([p.skin,U(cz(-7.4,.1,9.8,11.6,1.6),cz(7.4,.1,9.8,11.6,1.6),cz(0,0,18.6,20.8,2.3),oct(15,13,20.4,33.4,3))]);
+ R.push([p.accent,U(cz(0,0,33,37,.7,12),cz(0,0,36.6,39,1.7,16))]);
+ // rosto: olhos e sorriso em relevo (frente = -Y)
+ const face=[cy(-3.3,28,-7.1,-6.2,1.25),cy(3.3,28,-7.1,-6.2,1.25),box(-2.6,-6.9,23.6,2.6,-6.2,24.5)];
+ if(p.glasses){face.push(box(-6.4,-7.4,26,-.9,-6.4,26.7),box(-6.4,-7.4,29.4,-.9,-6.4,30.1),box(-6.4,-7.4,26,-5.7,-6.4,30.1),box(-1.6,-7.4,26,-.9,-6.4,30.1),
+  box(.9,-7.4,26,6.4,-6.4,26.7),box(.9,-7.4,29.4,6.4,-6.4,30.1),box(.9,-7.4,26,1.6,-6.4,30.1),box(5.7,-7.4,26,6.4,-6.4,30.1),box(-.9,-7.4,28.6,.9,-6.4,29.3))}
+ R.push(['#1e1e24',U(...face)]);
+ const hair=[];
+ if(p.style!=='careca'){hair.push(oct(16,14,30.4,34.6,3.2),box(-7.9,.3,24.4,7.9,7.05,32.7));
+  if(p.style==='comprido')hair.push(box(-8,1,15.2,8,7.4,26),box(-8.2,-4,19.4,-7.2,5,32),box(7.2,-4,19.4,8.2,5,32));
+  if(p.style==='coque')hair.push(cy(0,32.6,6.8,10.4,3.2,20));
+  if(p.style==='cacheado')for(const [x,y] of [[-5,-3],[0,-4],[5,-3],[-6,2],[0,1],[6,2],[-3,5],[3,5]])hair.push(cz(x,y,33.6,35.8,2.3,14))}
+ if(p.beard)hair.push(box(-6,-7,20.6,6,-5.8,23.4),box(-6.6,-6.6,20.6,-5.4,1,27),box(5.4,-6.6,20.6,6.6,1,27));
+ if(hair.length)R.push([p.hair,U(...hair)]);
+ if(p.cap)R.push([p.accent,U(oct(16.4,14.4,32.4,36,3.4),box(-6.4,-12.6,32.4,6.4,-6,33.4))]);
+ return R}
+// cores por triângulo para as prévias e montagens; o STL é um sólido só (regiões unidas)
+function figureColored(params){const p=cleanFigure(params),T=[],hex=[];
+ if(p.base){const b=block(cleanParams('block',{gx:2,gy:2,hu:1,iface:'smooth'})),bb=bounds(b),dx=(bb.lo[0]+bb.hi[0])/2,dy=(bb.lo[1]+bb.hi[1])/2;
+  for(const t of b){T.push(t.map(([x,y,z])=>[x-dx,y-dy,z]));hex.push(p.accent)}}
+ for(const [c,ss] of figureRegions(p))for(const ps of ss)for(const t of toTris(ps)){T.push(t);hex.push(c)}
+ T.hex=hex;return T}
+// STL e prévia usam a mesma geometria; T.hex leva a cor de cada triângulo (o STL ignora)
+function figure(params){return figureColored(params)}
 const IMG_KINDS=new Set(['relief','litho','cartoon','silhouette']);
 
 /* ---------- peça → triângulos. px = pixels já decodificados da imagem da peça ({width,height,data} RGBA) ---------- */
@@ -110,6 +154,7 @@ function build(kind,params,px){const p=cleanParams(kind,params);
  if(kind==='slope_window')return toTris(slopeWindow(p));
  if(kind==='hinge_plate')return toTris(hingePlate(p));
  if(kind==='block')return block(p);
+ if(kind==='figure')return figure(p);
  if(kind==='brick')return block(cleanParams('block',{gx:p.w,gy:p.l,hu:p.t==='b'?3:1,clr:Math.max(.05,p.tol),hollow:p.hollow}));
  if(!IMG_KINDS.has(kind))throw new Error('Esta peça não é gerada por parâmetros');
  if(!px||!px.width)throw new Error('Imagem da peça ausente');
@@ -345,6 +390,6 @@ function openEdges(T){const m=new Map(),k=v=>v.map(x=>Math.round(x*1e4)).join(',
 // gramas aproximados em PLA (densidade 1,24 g/cm³) com preenchimento: paredes cheias + infill
 const grams=(T,infill=.2)=>{const cm3=Math.abs(volume(T))/1000;return Math.round(cm3*1.24*(.35+.65*infill)*10)/10};
 
-return{CSG,toTris,block,stackRect,footCutter,build,cleanParams,IMG_KINDS,extrudeMask,heightfield,cylinder,tube,plateMask,cartoonLayers,levelsOf,
+return{CSG,toTris,block,stackRect,footCutter,build,cleanParams,IMG_KINDS,figureColored,cleanFigure,skinOf,extrudeMask,heightfield,cylinder,tube,plateMask,cartoonLayers,levelsOf,
  gray,blur,otsu,silhouette,cartoonize,kmeans,bounds,volume,openEdges,grams}})();
 if(typeof module!=='undefined')module.exports=MESH;else window.MESH=MESH;

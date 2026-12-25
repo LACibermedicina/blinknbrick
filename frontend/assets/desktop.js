@@ -22,7 +22,25 @@ function brickSend(msg,open=true){let f=brickFrame();
  if(f.dataset.ready==='1'&&f.contentWindow)f.contentWindow.postMessage(msg,location.origin);else if(open)brickQ.push(msg)}
 addEventListener('message',e=>{if(e.origin!==location.origin)return;const f=brickFrame();if(!f||e.source!==f.contentWindow)return;const m=e.data||{};
  if(m.t==='ready'){f.dataset.ready='1';brickQ.splice(0).forEach(x=>f.contentWindow.postMessage(x,location.origin))}
- if(m.t==='changed')render()});
+ if(m.t==='changed')render();
+ // peças customizadas no BrickMaster: a janela principal tem a conta e o Estúdio Paramétrico (o BrickMaster não)
+ const reply=x=>f.contentWindow.postMessage(x,location.origin),meshOf=async id=>{const c=await CAT.custom(id);
+  return{tris:c.tris.map(t=>t.map(v=>[+v[0].toFixed(3),+v[1].toFixed(3),+v[2].toFixed(3)])),hex:Array.isArray(c.col)&&typeof c.col[0]==='string'?c.col:null,w:c.w,l:c.l,h:c.h,name:c.name}};
+ if(m.t==='cpGet'&&m.id>0)meshOf(+m.id).then(mesh=>reply({t:'cpMesh',id:+m.id,mesh})).catch(()=>reply({t:'cpFail',id:+m.id}));
+ if(m.t==='cpPick')cpPicker(id=>meshOf(id).then(mesh=>reply({t:'cpAdd',id,mesh})).catch(x=>toast('⚠ '+ERR.msg(x))));
+ if(m.t==='cpStl'&&m.id>0)(async()=>{try{const part=await api('/api/parts/'+m.id);await P3.saveSTL(await P3.tris(part),part.name)}catch(x){toast('⚠ '+ERR.msg(x))}})()});
+// seletor de peça custom para os projetos: as suas (inclusive privadas) e as compartilhadas no catálogo público
+async function cpPicker(done){if(!LS.get('token'))return toast('Entre na sua conta (🔐) para usar peças customizadas nos projetos.');
+ const d=document.createElement('div');d.className='dm';d.innerHTML=`<div class="box" role="dialog" aria-modal="true" aria-labelledby="cph" style="max-width:620px">
+  <h2 id="cph">🧩 Peça custom para o projeto</h2><div class="bar"><input id="cpq" placeholder="🔎 Buscar peça ou personagem…" style="flex:1" class="no-tr"></div>
+  <div class="pgrid" id="cpg" style="max-height:52vh;overflow:auto"><p class="hint">Carregando…</p></div>
+  <div class="bar"><button class="b g" data-c="new">🛠️ Criar no Estúdio Paramétrico</button><span style="flex:1"></span><button class="b" data-c="x">Fechar</button></div></div>`;
+ document.body.append(d);applyLang(d);const close=()=>d.remove();let qt=0;
+ const load=async q=>{const g=$('#cpg',d);try{const rows=await CAT.customList(q,0);g.innerHTML=rows.length?rows.map(p=>`<button class="pcard" data-id="${p.id}"><img alt="" data-th="${p.id}"${p.preview?` src="${esc(p.preview)}"`:''}><b class="no-tr">${esc(p.name)}</b><span class="hint no-tr">${p.kind==='figure'?'🧑 personagem · ':''}${p.mine?(p.visibility==='public'?'🌐 sua, compartilhada':'🔒 sua, privada'):esc(p.author)}</span></button>`).join(''):'<p class="hint">Nenhuma peça encontrada. Crie uma no 🛠️ Estúdio Paramétrico (inclusive personagens a partir de foto).</p>';applyLang(g)}catch(x){g.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}};
+ d.onclick=e=>{const t=e.target.closest('[data-id],[data-c]');if(e.target===d)return close();if(!t)return;
+  if(t.dataset.c==='x')return close();if(t.dataset.c==='new'){close();return openWin(MODULES.find(m=>m.id==='parts'))}
+  close();done(+t.dataset.id)};
+ $('#cpq',d).oninput=e=>{clearTimeout(qt);qt=setTimeout(()=>load(e.target.value.trim()),350)};load('');$('#cpq',d).focus()}
 
 /* ---------- posições ---------- */
 const clamp=(x,y)=>[Math.max(0,Math.min(layer.clientWidth-CW,x)),Math.max(0,Math.min(layer.clientHeight-CH-DOCK+24,y))];
