@@ -1,5 +1,13 @@
 [
  {
+  "version": "0.9.2-alpha",
+  "date": "2026-12-25",
+  "title": "Miniaturas no seletor de peças custom",
+  "items": [
+   "🧱 BrickMaster → 🧩 Escolher peça custom…: as peças e personagens sem prévia salva agora aparecem com miniatura colorida, gerada no próprio navegador."
+  ]
+ },
+ {
   "version": "0.9.1-alpha",
   "date": "2026-12-25",
   "title": "Todas as peças no .zip, inclusive as custom",
