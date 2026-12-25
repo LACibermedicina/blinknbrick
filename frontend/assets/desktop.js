@@ -28,6 +28,9 @@ addEventListener('message',e=>{if(e.origin!==location.origin)return;const f=bric
   return{tris:c.tris.map(t=>t.map(v=>[+v[0].toFixed(3),+v[1].toFixed(3),+v[2].toFixed(3)])),hex:Array.isArray(c.col)&&typeof c.col[0]==='string'?c.col:null,w:c.w,l:c.l,h:c.h,name:c.name}};
  if(m.t==='cpGet'&&m.id>0)meshOf(+m.id).then(mesh=>reply({t:'cpMesh',id:+m.id,mesh})).catch(()=>reply({t:'cpFail',id:+m.id}));
  if(m.t==='cpPick')cpPicker(id=>meshOf(id).then(mesh=>reply({t:'cpAdd',id,mesh})).catch(x=>toast('⚠ '+ERR.msg(x))));
+ if(m.t==='cpFull'&&Array.isArray(m.ids))(async()=>{const meshes={};
+  for(const id of m.ids.slice(0,200)){try{const part=await api('/api/parts/'+(+id));meshes[+id]=(await P3.tris(part)).map(t=>t.map(v=>[+v[0],+v[1],+v[2]]))}catch{}}
+  reply({t:'cpFullRes',req:m.req,meshes})})();
  if(m.t==='cpStl'&&m.id>0)(async()=>{try{const part=await api('/api/parts/'+m.id);await P3.saveSTL(await P3.tris(part),part.name)}catch(x){toast('⚠ '+ERR.msg(x))}})()});
 // seletor de peça custom para os projetos: as suas (inclusive privadas) e as compartilhadas no catálogo público
 async function cpPicker(done){if(!LS.get('token'))return toast('Entre na sua conta (🔐) para usar peças customizadas nos projetos.');

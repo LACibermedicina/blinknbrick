@@ -81,7 +81,12 @@ function stlDlg(w,l,t,tol,ho){const nm=BM.fileSafe(t+Math.min(w,l)+'x'+Math.max(
  modal(`<h2>🖨️ STL: ${nm.replace('_',' ')}</h2><p>Unidade: mm, Z para cima. Bloco Paramétrico Customizado: folga de ${tol} mm por lado, chanfro de base${ho?', oco com nervuras de retenção próprias':', maciço'}. Valide no fatiador (Cura/PrusaSlicer) e teste o encaixe.</p><div class="r" style="display:flex;gap:6px;flex-wrap:wrap"><button class="b k" data-act="stl1" data-ascii="0">⬇️ Baixar .stl (binário)</button><button class="b g" data-act="stl1" data-ascii="1">⬇️ Baixar .stl (texto ASCII)</button></div>`)}
 function stlZipDl(only){const p=P();if(!p||!ugcOk())return;
  if(only&&!BM.parts(p).some(x=>!x.cat))return modal('<h3>✅ Todas as peças deste projeto estão no acervo padrão: nenhuma peça customizada para imprimir.</h3>');
- BM.download(BM.stlZip(p,{tol:+($('#ztol')?.value||.1),hollow:!!$('#zho')?.checked,onlyCustom:only}),BM.fileName(p).replace(BM.EXT,'')+'-stl.zip','application/zip')}
+ const o={tol:+($('#ztol')?.value||.1),hollow:!!$('#zho')?.checked,onlyCustom:only},ids=[...new Set(p.bricks.filter(b=>b.t=='c').map(b=>b.cp))],
+  go=custom=>BM.download(BM.stlZip(p,{...o,custom}),BM.fileName(p).replace(BM.EXT,'')+'-stl.zip','application/zip');
+ if(!ids.length)return go({});
+ // peças custom: a janela principal busca a malha completa no Estúdio Paramétrico e devolve aqui
+ const req=Date.now()+Math.random();S.zipReq={req,go,timer:setTimeout(()=>{if(S.zipReq?.req===req){S.zipReq=null;$('#md').style.display='none';go({})}},60000)};
+ modal('<h3>⏳ Preparando o .zip com as peças customizadas…</h3>');askParent({t:'cpFull',ids,req})}
 /* ---------- desenho técnico ---------- */
 function tech(w,l,t){const lo=Math.min(w,l),hi=Math.max(w,l),U=16,pw=hi*U,ph=lo*U,h=t=='b'?9.6:3.2,sh=h/8*U,Wd=pw+90,Ht=ph+sh+84;let s=`<svg viewBox="0 0 ${Wd} ${Ht}" font-size="10" fill="currentColor" stroke="currentColor" stroke-width="1.2"><text x="30" y="12" stroke="none">Vista superior</text><text x="${30+pw/2-20}" y="26" stroke="none">${hi*8} mm</text><rect x="30" y="30" width="${pw}" height="${ph}" fill="none" stroke-width="2"/>`;
  for(let i=0;i<lo;i++)for(let j=0;j<hi;j++)s+=`<circle cx="${30+U/2+j*U}" cy="${30+U/2+i*U}" r="${U*.3}" fill="none"/>`;
@@ -118,7 +123,7 @@ function render(){const p=P(),b=$('#body');if(!p)return;
  if(S.tab=='graph')return BM.graphView(b,p,{cur:S.n-1});
  if(S.tab=='tech'){const pt=BM.parts(p),np=pt.filter(x=>!x.cat).length;
   b.innerHTML=`<div class="card"><b>🖨️ Baixar peças em STL</b><div class="frm" style="margin:6px 0"><label>Tolerância mm<input id="ztol" type="number" step=".05" min="0" max=".5" value=".1"></label><label><input id="zho" type="checkbox" style="width:auto"> Oca (economiza filamento)</label></div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="b k" data-z="all">📦 Todas (${pt.length}) .zip</button><button class="b g" data-z="cust">🖨️ Só fora do acervo (${np}) .zip</button></div></div>`+
-  pt.map(x=>`<div class="card"><b>${pname(x.key)}</b> × ${x.n} ${x.cat?'✅ no acervo':'<span class="badge">🖨️ imprimir</span>'} <button class="b g" data-s1="${x.key}" style="padding:2px 8px">⬇️ STL</button>${x.custom?`<p style="color:var(--mut);margin:4px 0">Peça do Estúdio Paramétrico: ${x.w}×${x.l} pinos de área. O STL vem completo do Estúdio (não entra no .zip dos blocos).</p>`:tech(x.w,x.l,x.t)}</div>`).join('')}}
+  pt.map(x=>`<div class="card"><b>${pname(x.key)}</b> × ${x.n} ${x.cat?'✅ no acervo':'<span class="badge">🖨️ imprimir</span>'} <button class="b g" data-s1="${x.key}" style="padding:2px 8px">⬇️ STL</button>${x.custom?`<p style="color:var(--mut);margin:4px 0">Peça do Estúdio Paramétrico: ${x.w}×${x.l} pinos de área. O STL vem completo do Estúdio e entra no .zip junto com os blocos.</p>`:tech(x.w,x.l,x.t)}</div>`).join('')}}
 $('#body').onclick=e=>{const p=P(),t=e.target;let a;
  if(a=t.closest('[data-z]'))return stlZipDl(a.dataset.z=='cust');
  if(a=t.closest('[data-s1]')){if(a.dataset.s1[0]=='c')return askParent({t:'cpStl',id:+a.dataset.s1.slice(1)});const[w,l]=kw(a.dataset.s1);return stlOne(w,l,a.dataset.s1[0],+($('#ztol')?.value||.1),!!$('#zho')?.checked,false)}
@@ -161,6 +166,7 @@ addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==parent)
    S.n=p.bricks.length;save()}
   if(P()){build();render()}return}
  if(m.t==='cpFail'){CPW.delete(m.id);return}
+ if(m.t==='cpFullRes'&&S.zipReq&&S.zipReq.req===m.req){const z=S.zipReq;S.zipReq=null;clearTimeout(z.timer);$('#md').style.display='none';z.go(m.meshes||{});return}
  if(m.t==='refresh'){S.ps=BM.list();if(S.cur&&!BM.get(S.cur))return welcome();if(S.cur){ui();render()}else welcome()}});
 welcome();
 try{parent!==window&&parent.postMessage({t:'ready'},location.origin)}catch(e){}

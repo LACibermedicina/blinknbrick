@@ -1,5 +1,13 @@
 [
  {
+  "version": "0.9.1-alpha",
+  "date": "2026-12-25",
+  "title": "Todas as peças no .zip, inclusive as custom",
+  "items": [
+   "🧱 BrickMaster → 🖨️ Baixar STL: o .zip agora traz todas as peças do projeto, inclusive as peças custom e os personagens, com a malha completa do Estúdio Paramétrico. O LEIA-ME lista cada uma e avisa se alguma não pôde entrar (peça removida pelo autor ou sem acesso)."
+  ]
+ },
+ {
   "version": "0.9.0-alpha",
   "date": "2026-12-25",
   "title": "Peças custom nos projetos e personagens a partir de foto",

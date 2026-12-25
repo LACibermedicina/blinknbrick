@@ -150,10 +150,15 @@ function zip(files){const enc=new TextEncoder(),out=[],cen=[],d=new Date();let o
  const cs=cen.reduce((s,x)=>s+x.length,0),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
  return new Blob([...out,...cen,new Uint8Array(e.buffer)],{type:'application/zip'})}
 // um .stl (binário) por tipo de peça do projeto + LEIA-ME; o=>{tol,hollow,onlyCustom}
-function stlZip(p,o={}){const tol=Math.min(.5,Math.max(0,+o.tol??.1)),enc=new TextEncoder(),ps=parts(p).filter(x=>!x.custom&&(!o.onlyCustom||!x.cat)); // customizadas: STL no Estúdio
- const files=ps.map(x=>({name:fileSafe(x.key)+'.stl',data:stlBin(stlTris(x.w,x.l,x.t,tol,!!o.hollow))}));
+function stlZip(p,o={}){const tol=Math.min(.5,Math.max(0,+o.tol??.1)),enc=new TextEncoder(),all=parts(p).filter(x=>!o.onlyCustom||!x.cat),
+  CM=o.custom||{},ps=all.filter(x=>!x.custom),cs=all.filter(x=>x.custom&&Array.isArray(CM[x.cp])&&CM[x.cp].length),falta=all.filter(x=>x.custom&&!cs.includes(x));
+ // blocos: gerados aqui (motor paramétrico); peças custom: malha completa do Estúdio Paramétrico, como foi criada
+ const files=[...ps.map(x=>({name:fileSafe(x.key)+'.stl',data:stlBin(stlTris(x.w,x.l,x.t,tol,!!o.hollow))})),
+  ...cs.map(x=>({name:fileSafe(x.key)+'_'+String(x.cn||'').normalize('NFD').replace(/[^\w-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,40)+'.stl',data:stlBin(CM[x.cp])}))];
  const rd=`blinknbrick - pecas em STL do projeto "${p.name}"\n\nUnidade: mm. Z para cima. Bloco Parametrico Customizado (Sistema de Encaixe Padrao 8mm). Folga: ${tol} mm por lado; chanfro de base contra pe de elefante${o.hollow?'; pecas ocas com nervuras de retencao proprias':'; pecas macicas'}.\n\n`+
   ps.map(x=>`${fileSafe(x.key)}.stl  -  precisa de ${x.n} unidade(s)${x.cat?' (peca do acervo padrao)':' (peca customizada)'}`).join('\n')+
+  (cs.length?'\n\nPecas customizadas do Estudio Parametrico (malha original do autor; a folga acima nao se aplica):\n'+cs.map(x=>`${files.find(f=>f.name.startsWith(fileSafe(x.key)+'_')).name}  -  "${x.cn}", precisa de ${x.n} unidade(s)`).join('\n'):'')+
+  (falta.length?'\n\nNao incluidas (sem acesso a peca ou removida pelo autor): '+falta.map(x=>`"${x.cn}"`).join(', '):'')+
   '\n\nValide no fatiador (Cura/PrusaSlicer) e teste o encaixe: a folga ideal depende da sua impressora.\nGeometria gerada por codigo parametrico proprio a partir das medidas funcionais de encaixe (passo 8 mm, pino 4,8 mm, altura 3,2 mm).\nVoce e o unico responsavel pela originalidade de textos, logotipos e formas que inserir.\n';
  return zip([...files,{name:'LEIA-ME.txt',data:enc.encode(rd)}])}
 
