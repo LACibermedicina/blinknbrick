@@ -275,9 +275,13 @@ const MODULES=[
  ...(window.EXTRA_MODULES||[])];
 $('#dock').innerHTML=MODULES.map(m=>`<button class="ic3d no-tr" style="--c:${m.color}" data-id="${m.id}" title="${m.title}" aria-label="${m.title}">${m.icon}</button>`).join('');
 $('#side').innerHTML=MODULES.map(m=>`<button data-id="${m.id}">${m.icon} ${m.title}</button>`).join('');
-for(const sel of ['#dock','#side']){$(sel).onclick=e=>{const b=e.target.closest('[data-id]');b&&openWin(MODULES.find(m=>m.id===b.dataset.id))};
- // duplo clique no ícone fecha a janela daquele módulo
- $(sel).ondblclick=e=>{const b=e.target.closest('[data-id]'),w=b&&$(`.win[data-id="${b.dataset.id}"]`);if(w){e.preventDefault();closeWin(w)}}}
+// clique no ícone: abre o módulo; se a janela já está aberta e na frente, fecha; se está atrás ou minimizada, traz para a frente.
+// o 2º clique de um duplo clique não desfaz o 1º (abrir e fechar na mesma hora)
+let lastIc={id:'',t:0};
+for(const sel of ['#dock','#side']){$(sel).onclick=e=>{const b=e.target.closest('[data-id]');if(!b)return;const id=b.dataset.id,now=Date.now();
+  if(e.detail>1&&lastIc.id===id&&now-lastIc.t<600)return;lastIc={id,t:now};
+  const w=$(`.win[data-id="${id}"]`);if(w&&w===focused&&!w.classList.contains('min'))return closeWin(w);
+  openWin(MODULES.find(m=>m.id===id))}}
 // barra lateral: ☰ mostra/oculta (lembrado neste navegador)
 (()=>{const sh=$('#shell'),bt=$('#sidet'),set=off=>{sh.classList.toggle('noside',off);bt.setAttribute('aria-expanded',String(!off));bt.title=off?'Mostrar a barra lateral':'Ocultar a barra lateral';LS.set('side.off',off)};
  set(LS.get('side.off',false));bt.onclick=()=>set(!sh.classList.contains('noside'))})();

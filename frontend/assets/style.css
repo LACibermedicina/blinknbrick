@@ -234,3 +234,4 @@ img.noimg{visibility:hidden}
 .ms-row{display:flex;align-items:center;gap:2px;border-radius:9px}.ms-row>input{flex:none;margin:0 2px 0 4px;width:16px;height:16px}.ms-row.mk{background:#ff8c1a22}
 .ms-ins{position:sticky;bottom:-6px;background:var(--bg2);padding:6px 4px 4px;margin:4px -4px 0;border-top:1px solid var(--bd);border-radius:0 0 10px 10px}
 #mesa .ms-tray.pop .ms-pc{padding:4px 6px}#mesa .ms-tray.pop .hint{margin:2px 0 4px;font-size:12px}
+#mesaFab.drag{cursor:grabbing;animation:none;opacity:.92;filter:drop-shadow(0 10px 18px #0006)}

@@ -1,5 +1,14 @@
 [
  {
+  "version": "0.13.0-alpha",
+  "date": "2026-12-27",
+  "title": "Botão da mesa arrastável e fechar janelas pelo ícone",
+  "items": [
+   "🧰 O botão Mesa de Montagem pode ser arrastado para qualquer ponto da área de trabalho, e o lugar fica guardado neste navegador. Um clique continua mostrando ou ocultando a mesa.",
+   "🖱️ Clicar no ícone de uma janela aberta, no dock ou na barra lateral, fecha essa janela quando ela está na frente. Se ela estiver atrás de outra ou minimizada, o clique a traz para a frente. Um duplo clique num ícone fechado abre a janela e a mantém aberta."
+  ]
+ },
+ {
   "version": "0.12.0-alpha",
   "date": "2026-12-27",
   "title": "Lista da caixa: escolher várias peças e inserir na placa",

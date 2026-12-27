@@ -373,7 +373,7 @@ function toPlan(){if(!S.items.length)return toast('A placa está vazia.');LS.set
 
 /* ---------- mostrar / ocultar ---------- */
 const fab=document.createElement('button');fab.id='mesaFab';fab.className='no-tr';fab.setAttribute('aria-pressed','false');
-fab.innerHTML='<span class="mf-ic" aria-hidden="true"><i></i><i></i><i></i></span><span class="mf-tx">Mesa de Montagem</span>';fab.title='Mesa de Montagem 3D: mostrar ou ocultar';
+fab.innerHTML='<span class="mf-ic" aria-hidden="true"><i></i><i></i><i></i></span><span class="mf-tx">Mesa de Montagem</span>';fab.title='Mesa de Montagem 3D: clique para mostrar ou ocultar · arraste para mudar o botão de lugar';
 desk.append(fab);
 const wins=()=>$$('.win',desk).filter(w=>!w.classList.contains('min'));
 function show(){if(!built){build();S.cf=Date.now()}else if(Date.now()-(S.cf||0)>30000){S.cf=Date.now();fillCommunity()} // peças custom novas entram na caixa 🧩
@@ -381,7 +381,18 @@ function show(){if(!built){build();S.cf=Date.now()}else if(Date.now()-(S.cf||0)>
  applyLang(root);savedCount();req();setTimeout(()=>cv&&cv.focus(),50)}
 function hide(byWindow){if(!on)return;on=false;auto=!!byWindow;saveDraft();root.hidden=true;desk.classList.remove('mesa-on');fab.setAttribute('aria-pressed','false');$('.mf-tx',fab).textContent='Mesa de Montagem';
  S.space=false;root.classList.remove('orbit')}
-fab.onclick=()=>{if(on){hide(false);LS.set('mesa.on',false);return}wins().forEach(w=>w.classList.add('min'));show();LS.set('mesa.on',true)};
+fab.onclick=()=>{if(fab.__dragged){fab.__dragged=false;return}if(on){hide(false);LS.set('mesa.on',false);return}wins().forEach(w=>w.classList.add('min'));show();LS.set('mesa.on',true)};
+// o botão da mesa pode ser arrastado para qualquer ponto da área de trabalho (posição lembrada neste navegador)
+(()=>{const put=(x,y)=>{const r=desk.getBoundingClientRect(),w=fab.offsetWidth||110,h=fab.offsetHeight||100;x=Math.max(4,Math.min(r.width-w-4,x));y=Math.max(4,Math.min(r.height-h-4,y));
+  Object.assign(fab.style,{left:x+'px',top:y+'px',right:'auto',bottom:'auto',transform:'none'});return[x,y]};
+ const fromLS=()=>{const p=LS.get('mesa.fab');if(!p)return;const r=desk.getBoundingClientRect();if(r.width)put(p[0]*r.width,p[1]*r.height)};
+ let d=null;fab.addEventListener('pointerdown',e=>{if(e.button)return;const r=fab.getBoundingClientRect();d={sx:e.clientX,sy:e.clientY,ox:e.clientX-r.left,oy:e.clientY-r.top,moved:false};try{fab.setPointerCapture(e.pointerId)}catch{}});
+ fab.addEventListener('pointermove',e=>{if(!d)return;if(!d.moved&&Math.hypot(e.clientX-d.sx,e.clientY-d.sy)<6)return;d.moved=true;fab.classList.add('drag');
+  const r=desk.getBoundingClientRect();put(e.clientX-r.left-d.ox,e.clientY-r.top-d.oy)});
+ const up=()=>{if(!d)return;if(d.moved){fab.__dragged=true;fab.classList.remove('drag');const r=desk.getBoundingClientRect(),x=parseFloat(fab.style.left),y=parseFloat(fab.style.top);LS.set('mesa.fab',[x/r.width,y/r.height]);
+  setTimeout(()=>{fab.__dragged=false},400)}d=null};
+ fab.addEventListener('pointerup',up);fab.addEventListener('pointercancel',up);
+ window.addEventListener('resize',fromLS);requestAnimationFrame(fromLS)})();
 // abrir qualquer janela oculta a mesa; quando todas fecham ou minimizam, ela volta como estava
 new MutationObserver(()=>{const open=wins().length;if(on&&open)hide(true);else if(!on&&auto&&!open)show()}).observe(desk,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
 if(LS.get('mesa.on',true))setTimeout(()=>{if(!wins().length)show()},300);
