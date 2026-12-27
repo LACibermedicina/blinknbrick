@@ -47,7 +47,8 @@ RESOLVED="$(getent ahostsv4 "$DOMAIN" | awk 'NR==1{print $1}')"
 
 echo "==> Pacotes e Docker"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -y && apt-get install -y ca-certificates curl git ufw openssl
+# SKIP_APT=1: atualização automática (os pacotes já estão instalados)
+[ "${SKIP_APT:-0}" = 1 ] || { apt-get update -y && apt-get install -y ca-certificates curl git ufw openssl; }
 if ! docker compose version >/dev/null 2>&1; then
   apt-get install -y docker.io docker-compose-v2 2>/dev/null || { curl -fsSL https://get.docker.com | sh; }
 fi
@@ -135,10 +136,38 @@ chmod 600 .env; chown "$OWNER": .env   # o deploy roda como ${OWNER}
 echo "==> Deploy (containers em 127.0.0.1:${APP_PORT_LIVRE})"
 chown -R "$OWNER": "$APP_DIR"   # instalação anterior pode ter deixado arquivos do root (o git recusa repositório de outro dono)
 git config --global --add safe.directory "$APP_DIR" 2>/dev/null || true
-sudo -u "$OWNER" -H bash scripts/deploy.sh
+sudo -u "$OWNER" -H bash scripts/deploy.sh "${DEPLOY_REF:-origin/main}"
 
 echo "==> Proxy reverso do servidor + HTTPS (mesmo nginx/Caddy do APPET)"
 bash scripts/host-proxy.sh
+echo "==> Atualização automática (a cada 5 min publica a main nova que passou no CI; AUTO_UPDATE=0 desliga)"
+if [ "${AUTO_UPDATE:-1}" = 1 ]; then
+  cat >/etc/systemd/system/blinknbrick-auto.service <<UNIT
+[Unit]
+Description=blinknbrick: publica automaticamente a main nova do GitHub (só com CI aprovado)
+After=network-online.target docker.service
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/bin/bash ${APP_DIR}/scripts/auto-update.sh
+TimeoutStartSec=1800
+UNIT
+  cat >/etc/systemd/system/blinknbrick-auto.timer <<UNIT
+[Unit]
+Description=blinknbrick: confere a main do GitHub a cada 5 minutos
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload && systemctl enable --now blinknbrick-auto.timer >/dev/null
+  echo "   ligada: systemctl status blinknbrick-auto.timer  ·  log: tail /var/log/blinknbrick-auto.log"
+else
+  systemctl disable --now blinknbrick-auto.timer 2>/dev/null || true; echo "   desligada (AUTO_UPDATE=0)"
+fi
 echo "==> Conferindo a versão publicada"
 LOCAL="$(curl -fsS "http://127.0.0.1:$(grep -E '^APP_PORT=' .env | cut -d= -f2)/api/health" || true)"
 PUBLICO="$(curl -fsS "https://${DOMAIN}/api/health" || curl -fsS "http://${DOMAIN}/api/health" || true)"

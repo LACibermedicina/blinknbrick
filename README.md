@@ -44,7 +44,11 @@ publica `blinknbrick.m3d.pro` com HTTPS, encaminhando para essa porta.
 1. Primeira vez, como root na VPS: `REPO_URL=… CERTBOT_EMAIL=… ADMIN_EMAIL=… bash scripts/setup-vps.sh`. Ele instala o Docker,
    escolhe a porta livre (8090–8999), cria o `.env` com segredos gerados, sobe os containers e roda `scripts/host-proxy.sh`
    (virtual host no nginx/Caddy existente + certificado).
-2. Atualizações: `make up` (ou `bash scripts/deploy.sh`) na VPS.
+2. Atualizações: **automáticas**. O setup liga o timer `blinknbrick-auto.timer`, que a cada 5 min roda `scripts/auto-update.sh`:
+   se a `main` mudou e o CI daquele commit passou, publica a nova versão (instalador sem reinstalar pacotes) e confere
+   `/api/health`. Se a versão nova não subir, volta sozinho para a anterior e não tenta de novo até outro commit.
+   CI reprovado não é publicado. Log: `/var/log/blinknbrick-auto.log`. Forçar agora: `bash scripts/auto-update.sh`;
+   à mão: `bash scripts/atualizar.sh`; desligar: `AUTO_UPDATE=0 bash scripts/atualizar.sh`.
 
 Depois do primeiro deploy, faça commit do `vendor.lock` gerado na VPS para fixar os hashes das bibliotecas.
 
