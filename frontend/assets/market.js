@@ -4,7 +4,7 @@
    toast, applyLang e openWin de app.js, BM (bm-core.js), MESH (mesh.js), V3D (view3d.js) e QR (qr.js). */
 const KINDS={block:['🧱','Bloco Paramétrico Customizado'],plate:['📐','Placa com furos'],cylinder:['⚪','Cilindro'],tube:['⭕','Bucha / tubo'],brick:['🧱','Bloco (versão anterior)'],
  relief:['🏔️','Foto em relevo'],litho:['💡','Litofania'],cartoon:['🎨','Cartoon 3D'],silhouette:['✂️','Silhueta'],stl:['📦','STL enviado'],
- slope_window:['🏠','Rampa com janela'],hinge_plate:['🔗','Placa articulada'],figure:['🧑','Personagem (a partir de foto)'],articulated:['🦾','Peça articulada (com rotinas de movimento)']};
+ slope_window:['🏠','Rampa com janela'],hinge_plate:['🔗','Placa articulada'],figure:['🧑','Personagem (a partir de foto)'],articulated:['🦾','Peça articulada (com rotinas de movimento)'],shape:['✏️','Peça desenhada na grade de pivôs']};
 const OSTATUS={requested:['🕓','Aguardando orçamento'],quoted:['💬','Orçamento recebido'],accepted:['🔒','Pago (créditos reservados)'],printing:['🖨️','Imprimindo'],
  ready:['📦','Pronto para entrega'],delivered:['✅','Entregue'],declined:['🚫','Recusado'],cancelled:['✖️','Cancelado']};
 const FIELDS={
@@ -123,7 +123,7 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
     <div><h3 class="no-tr" style="margin:0 0 4px">${esc(p.name)}</h3><p class="hint"><span class="no-tr">${k[0]}</span> ${esc(k[1])} · por <span class="no-tr">${p.official?'⭐ ':''}${esc(p.author)}</span></p>
      ${p.descr?`<p class="no-tr">${esc(p.descr)}</p>`:''}${p.removed?`<p class="note" style="border-color:#c0392b">⛔ Retirada da base pública por moderação${p.takedown_reason?': <span class="no-tr">'+esc(p.takedown_reason)+'</span>':''}. Só você a vê.</p>`:''}<p class="no-tr hint">📏 ${P3.fmt(inf.size)} · ⚖️ ≈ ${inf.grams} g de PLA (20% de preenchimento)</p>
      <div class="bar"><button class="b k" data-p3="stl">${p.kind==='articulated'?'⬇️ Peças + pinos (.zip)':'⬇️ Baixar STL'}</button><button class="b" data-p3="order">🖨️ Pedir impressão</button>
-      ${p.kind==='articulated'?`<button class="b k" data-p3="artedit">🎛️ Mover e rotinas${p.params?.motions?.length?' ('+p.params.motions.length+')':''}</button><button class="b g" data-p3="stlone">⬇️ STL único</button>`:''}${p.kind!=='stl'&&p.kind!=='articulated'?'<button class="b g" data-p3="tweak">🛠️ Ajustar e salvar cópia</button>':''}
+      ${p.kind==='articulated'?`<button class="b k" data-p3="artedit">🎛️ Mover e rotinas${p.params?.motions?.length?' ('+p.params.motions.length+')':''}</button><button class="b g" data-p3="stlone">⬇️ STL único</button>`:''}${p.kind==='shape'?'<button class="b g" data-p3="resketch">✏️ Redesenhar e salvar cópia</button>':''}${p.kind!=='stl'&&p.kind!=='articulated'&&p.kind!=='shape'?'<button class="b g" data-p3="tweak">🛠️ Ajustar e salvar cópia</button>':''}
       ${p.mine?`<button class="b g" data-p3="vis">${p.visibility==='public'?'🔒 Tornar privada':'🌐 Compartilhar no catálogo público'}</button><button class="b" style="background:#c0392b" data-p3="del">🗑 Excluir</button>`:''}</div>
      <p id="p3m" class="hint"></p></div></div>`;
    v3=V3D.mount($('canvas',pp),T,{color:'#c8c2b4'});C={detail:p};applyLang(pp)}
@@ -135,6 +135,7 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
   if(!C.kind){pp.innerHTML=`<h4 style="margin:4px 0">📐 A partir de desenho técnico ou medidas</h4><div class="kpick">${DRAW_KINDS.map(k=>`<button data-k="${k}"><i class="no-tr">${KINDS[k][0]}</i>${KINDS[k][1]}</button>`).join('')}<button data-k="ai"><i class="no-tr">🤖</i>Ler desenho técnico (foto ou scan) com IA</button></div>
    <h4 style="margin:10px 0 4px">📷 A partir de uma foto</h4><div class="kpick">${PHOTO_KINDS.map(k=>`<button data-k="${k}"><i class="no-tr">${KINDS[k][0]}</i>${KINDS[k][1]}</button>`).join('')}</div>
    <h4 style="margin:10px 0 4px">🧑 Personagem a partir de foto de pessoa</h4><div class="kpick"><button data-k="figure"><i class="no-tr">🧑</i>Personagem customizado (cores e estilo da foto)</button></div>
+   <h4 style="margin:10px 0 4px">✏️ Desenhar o formato</h4><div class="kpick"><button data-p3="sketch"><i class="no-tr">✏️</i>Desenhar na grade de pivôs (L, T, cruz, anel…)</button></div>
    <h4 style="margin:10px 0 4px">🦾 Peça articulada com movimento</h4><div class="kpick"><button data-k="articulated" data-m="robo"><i class="no-tr">🤖</i>Braço robótico (6 articulações e garra)</button><button data-k="articulated" data-m="boneco"><i class="no-tr">🧑</i>Boneco articulado (cores de uma foto)</button></div>
    <h4 style="margin:10px 0 4px">📦 Peça já digitalizada</h4><div class="kpick"><button data-k="stl"><i class="no-tr">📦</i>Enviar arquivo STL (até 8 MB)</button></div>
    <p class="hint">Fotos: relevo (claro = alto), litofania (para ver contra a luz), cartoon (cada cor vira um degrau: troque o filamento por altura) e silhueta (recorta o contorno escuro).</p>`;
@@ -249,6 +250,8 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
      if(!C.stlT.length)return msg('⚠ Arquivo não parece ser um STL.');C.stlB64=P3.b64(buf);if(!C.name)C.name=f.name.replace(/\.stl$/i,'').slice(0,60);$('#p3n',pp).value=C.name;return rebuild(0)}
     case 'save':return save();
     case 'saveart':return saveArt();
+    case 'sketch':return SKETCH.open({onSaved:p=>{scope='mine';setTab('base');detail(p.id)}});
+    case 'resketch':return SKETCH.open({params:C.detail.params,name:C.detail.name,onSaved:p=>{scope='mine';setTab('base');detail(p.id)}});
     case 'kit':return P3.saveKit(C.params,$('#p3n',pp)?.value||C.name);
     case 'stlone':return P3.saveSTL(ART.plate(C.detail.params),C.detail.name);
     case 'artedit':{const p=C.detail;kill();setTabSilent('new');const pr=ART.clean(p.params);if(p.official&&!pr.motions.length)pr.motions=ART.presets(pr.model);return creator({kind:'articulated',params:pr,name:p.official?p.name.replace(/ \(exemplo\)$/,''):p.name,descr:p.descr||'',vis:p.visibility,opts:{},editId:p.mine?p.id:null})}

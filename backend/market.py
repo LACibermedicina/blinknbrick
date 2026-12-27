@@ -53,7 +53,7 @@ def _packs(raw: str) -> dict[str, dict]:
 
 
 PACKS = _packs(os.getenv("CREDIT_PACKS", "20:2000,50:4800,100:9000"))
-PART_KINDS = {"plate", "cylinder", "tube", "brick", "relief", "litho", "cartoon", "silhouette", "stl", "slope_window", "hinge_plate", "block", "figure", "articulated"}
+PART_KINDS = {"plate", "cylinder", "tube", "brick", "relief", "litho", "cartoon", "silhouette", "stl", "slope_window", "hinge_plate", "block", "figure", "articulated", "shape"}
 FIG_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 FIG_STYLES = {"curto", "comprido", "coque", "cacheado", "careca"}
 
@@ -136,6 +136,20 @@ def clean_articulated(p: dict) -> dict:
         motions.append({"name": name, "target": tg or "all", "loop": bool(m.get("loop")), "on": m.get("on") is not False, "keys": keys})
     out["motions"] = motions
     return out
+
+
+def clean_shape(p: dict) -> dict:
+    """Peça desenhada na grade de pivôs: até 16×16 casas ('0'/'1'), altura em placas, topo, folga e chanfro."""
+    rows = [re.sub(r"[^01]", "0", str(r))[:16] for r in (p.get("cells") if isinstance(p.get("cells"), list) else [])[:16]]
+    if not any("1" in r for r in rows):
+        raise HTTPException(400, "Desenhe pelo menos uma casa da peça")
+    w = max(len(r) for r in rows)
+    try:
+        hu = int(round(_num(p.get("hu"), 1, 12, 3)))
+    except (TypeError, ValueError):
+        hu = 3
+    return {"cells": [r.ljust(w, "0") for r in rows], "hu": hu, "iface": "smooth" if p.get("iface") == "smooth" else "studs",
+            "clr": _num(p.get("clr"), .05, .3, .12), "foot": _num(p.get("foot"), 0, .8, .4)}
 
 
 IMG_KINDS = {"relief", "litho", "cartoon", "silhouette"}
@@ -527,6 +541,8 @@ async def part_add(b: PartIn, c=Depends(core.need("builder"))):
         b.params = clean_figure(b.params)
     if b.kind == "articulated":
         b.params = clean_articulated(b.params)
+    if b.kind == "shape":
+        b.params = clean_shape(b.params)
     params = json.dumps(b.params, ensure_ascii=False)
     if len(params) > (200_000 if b.kind == "articulated" else 20_000):
         raise HTTPException(413, "Parâmetros grandes demais")

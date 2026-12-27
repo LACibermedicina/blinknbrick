@@ -92,6 +92,7 @@ function cleanParams(kind,p){p=p&&typeof p==='object'?p:{};
   case 'tube':{const d=num(p.d,1.2,400,20);return{d,di:num(p.di,.4,d-.8,Math.min(d-.8,d/2)),h:num(p.h,.4,400,10)}}
   case 'block':return{gx:Math.round(num(p.gx??p.gridX,1,16,2)),gy:Math.round(num(p.gy??p.gridY,1,16,4)),hu:Math.round(num(p.hu??p.heightUnits,1,12,3)),
    iface:['studs','smooth','slope45'].includes(p.iface??p.interfaceType)?(p.iface??p.interfaceType):'studs',clr:num(p.clr,.05,.3,.12),foot:num(p.foot,0,.8,.4),hollow:p.hollow!==false};
+  case 'shape':return cleanShape(p);
   case 'brick':return{w:Math.round(num(p.w,1,16,2)),l:Math.round(num(p.l,1,16,4)),t:p.t==='p'?'p':'b',tol:num(p.tol,0,.5,.1),hollow:!!p.hollow};
   case 'relief':return{w:num(p.w,10,300,80),base:num(p.base,.6,20,2),depth:num(p.depth,.2,30,3),invert:!!p.invert};
   case 'litho':{const tmin=num(p.tmin,.4,5,.8);return{w:num(p.w,10,300,100),tmin,tmax:num(p.tmax,tmin+.2,10,3.2)}}
@@ -159,6 +160,7 @@ function build(kind,params,px){const p=cleanParams(kind,params);
  if(kind==='slope_window')return toTris(slopeWindow(p));
  if(kind==='hinge_plate')return toTris(hingePlate(p));
  if(kind==='block')return block(p);
+ if(kind==='shape')return shape(p);
  if(kind==='figure')return figure(p);
  if(kind==='articulated')return artLib().build(p);
  if(kind==='brick')return block(cleanParams('block',{gx:p.w,gy:p.l,hu:p.t==='b'?3:1,clr:Math.max(.05,p.tol),hollow:p.hollow}));
@@ -386,6 +388,53 @@ function block(p){const {gx,gy,hu,clr,foot,hollow}=p,iface=p.iface==='slope45'&&
  // cada sólido é triangulado à parte: cascas fechadas que se tocam/encaixam (os fatiadores as unem)
  return out.reduce((T,q)=>T.concat(toTris(q)),toTris(body))}
 
+/* ---------- ✏️ peça desenhada: contorno livre na grade de pivôs (8 mm) ----------
+   params: {cells:['0110','1111',…] (fileiras de y=0 para cima, até 16×16, células ligadas entre si), hu, iface, clr, foot}
+   Mesma estrutura própria do block(): folga só no contorno exposto, chanfro de base contra o pé de elefante,
+   paredes de 1,2 mm, teto de 1 mm, estrela de retenção onde 4 células se encontram e lâmina entre duas células
+   vizinhas sem estrela (sem tubos). Cada parte é um sólido fechado; os fatiadores unem as cascas. */
+function cleanShape(p){let rows=(Array.isArray(p.cells)?p.cells:[]).slice(0,16).map(r=>String(r||'').slice(0,16).replace(/[^01]/g,'0'));
+ const gx=Math.max(0,...rows.map(r=>r.length));rows=rows.map(r=>r.padEnd(gx,'0'));
+ let on=[];rows.forEach((r,y)=>[...r].forEach((c,x)=>c==='1'&&on.push([x,y])));
+ // só a maior região ligada (lados que se tocam): peça inteiriça
+ const key=(x,y)=>x+','+y,set=new Set(on.map(([x,y])=>key(x,y))),seen=new Set();let best=[];
+ for(const [x,y] of on){if(seen.has(key(x,y)))continue;const comp=[],st=[[x,y]];seen.add(key(x,y));
+  while(st.length){const [a,b]=st.pop();comp.push([a,b]);for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const k=key(a+dx,b+dy);if(set.has(k)&&!seen.has(k)){seen.add(k);st.push([a+dx,b+dy])}}}
+  if(comp.length>best.length)best=comp}
+ if(!best.length)best=[[0,0],[1,0],[0,1],[1,1]];
+ const x0=Math.min(...best.map(c=>c[0])),y0=Math.min(...best.map(c=>c[1])),X=Math.max(...best.map(c=>c[0]))-x0+1,Y=Math.max(...best.map(c=>c[1]))-y0+1,
+  g=[...Array(Y)].map(()=>Array(X).fill('0'));for(const [x,y] of best)g[y-y0][x-x0]='1';
+ return{cells:g.map(r=>r.join('')),hu:Math.round(num(p.hu,1,12,3)),iface:p.iface==='smooth'?'smooth':'studs',clr:num(p.clr,.05,.3,.12),foot:num(p.foot,0,.8,.4)}}
+function shape(p){const {cells,hu,iface,clr,foot}=p,Y=cells.length,X=cells[0].length,H=hu*UNIT,wall=1.2,top=1,ceil=H-top,out=[];
+ const F=(x,y)=>x>=0&&y>=0&&x<X&&y<Y&&cells[y][x]==='1';
+ for(let y=0;y<Y;y++)for(let x=0;x<X;x++){if(!F(x,y))continue;const a=x*PITCH,b=y*PITCH,A=a+PITCH,B=b+PITCH,
+   eL=F(x-1,y)?-.05:clr,eR=F(x+1,y)?-.05:clr,eD=F(x,y-1)?-.05:clr,eU=F(x,y+1)?-.05:clr;
+  // teto da célula
+  out.push(stackRect([[ceil,a+eL,b+eD,A-eR,B-eU],[H,a+eL,b+eD,A-eR,B-eU]]));
+  // paredes só nos lados expostos; nas pontas, avança até a parede vizinha (cantos internos) ou recua a folga (cantos externos)
+  const ext=(n)=>n?clr:-clr; // n = célula vizinha ao longo da parede existe
+  if(!F(x,y-1)){const o=b+clr,i=o+wall,x1=a-ext(F(x-1,y)),x2=A+ext(F(x+1,y));out.push(prism([[o+foot,0],[i,0],[i,H],[o,H],[o,foot]],'x',x1,x2))}
+  if(!F(x,y+1)){const o=B-clr,i=o-wall,x1=a-ext(F(x-1,y)),x2=A+ext(F(x+1,y));out.push(prism([[i,0],[o-foot,0],[o,foot],[o,H],[i,H]],'x',x1,x2))}
+  if(!F(x-1,y)){const o=a+clr,i=o+wall,y1=b-ext(F(x,y-1)),y2=B+ext(F(x,y+1));out.push(prism([[o+foot,0],[i,0],[i,H],[o,H],[o,foot]],'y',y1,y2))}
+  if(!F(x+1,y)){const o=A-clr,i=o-wall,y1=b-ext(F(x,y-1)),y2=B+ext(F(x,y+1));out.push(prism([[i,0],[o-foot,0],[o,foot],[o,H],[i,H]],'y',y1,y2))}
+  if(iface==='studs')out.push(stud(a+PITCH/2,b+PITCH/2,H))}
+ // retenção própria
+ const starAt=(i,j)=>F(i-1,j-1)&&F(i,j-1)&&F(i-1,j)&&F(i,j);
+ for(let j=1;j<Y;j++)for(let i=1;i<X;i++)if(starAt(i,j))out.push(...star(i*PITCH,j*PITCH,0,ceil+.3,clr));
+ for(let y=0;y<Y;y++)for(let x=0;x<X;x++){
+  if(F(x,y)&&F(x+1,y)&&!starAt(x+1,y)&&!starAt(x+1,y+1))out.push(blade((x+1)*PITCH,y*PITCH+(F(x,y-1)?0:clr+wall-.1),(y+1)*PITCH-(F(x,y+1)?0:clr+wall-.1),0,ceil+.3,clr,false));
+  if(F(x,y)&&F(x,y+1)&&!starAt(x,y+1)&&!starAt(x+1,y+1))out.push(blade((y+1)*PITCH,x*PITCH+(F(x-1,y)?0:clr+wall-.1),(x+1)*PITCH-(F(x+1,y)?0:clr+wall-.1),0,ceil+.3,clr,true))}
+ return out.reduce((T,q)=>T.concat(toTris(q)),[])}
+
+// versão leve para as montagens (Mesa, Planejamento, BrickMaster): só o exterior (contorno e pivôs); o STL usa shape()
+function shapeLite(p){p=cleanShape(p);const {cells,hu,iface,clr}=p,Y=cells.length,X=cells[0].length,H=hu*UNIT,F=(x,y)=>x>=0&&y>=0&&x<X&&y<Y&&cells[y][x]==='1',out=[];
+ // fileiras contínuas viram uma caixa só (a diferença de folga entre casas não aparece na montagem)
+ for(let y=0;y<Y;y++)for(let x=0;x<X;){if(!F(x,y)){x++;continue}let e=x;while(F(e+1,y))e++;
+  const dn=[...Array(e-x+1)].every((_,k)=>!F(x+k,y-1))?clr:0,up=[...Array(e-x+1)].every((_,k)=>!F(x+k,y+1))?clr:0,r=[x*PITCH+clr,y*PITCH+dn,(e+1)*PITCH-clr,(y+1)*PITCH-up];
+  out.push(stackRect([[0,...r],[H,...r]]));x=e+1}
+ if(iface==='studs')for(let y=0;y<Y;y++)for(let x=0;x<X;x++)if(F(x,y))out.push(stackRing(x*PITCH+PITCH/2,y*PITCH+PITCH/2,[[H,STUD_R],[H+STUD_H,STUD_R]],8));
+ return out.reduce((T,q)=>T.concat(toTris(q)),[])}
+
 /* ---------- utilidades ---------- */
 function bounds(T){const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(const t of T)for(const v of t)for(let a=0;a<3;a++){if(v[a]<lo[a])lo[a]=v[a];if(v[a]>hi[a])hi[a]=v[a]}return{lo,hi,size:hi.map((h,a)=>+(h-lo[a]).toFixed(2))}}
 function volume(T){let v=0;for(const [a,b,c] of T)v+=dot(a,cross(b,c));return v/6}
@@ -396,6 +445,6 @@ function openEdges(T){const m=new Map(),k=v=>v.map(x=>Math.round(x*1e4)).join(',
 // gramas aproximados em PLA (densidade 1,24 g/cm³) com preenchimento: paredes cheias + infill
 const grams=(T,infill=.2)=>{const cm3=Math.abs(volume(T))/1000;return Math.round(cm3*1.24*(.35+.65*infill)*10)/10};
 
-return{CSG,toTris,block,stackRect,footCutter,build,cleanParams,IMG_KINDS,figureColored,cleanFigure,skinOf,extrudeMask,heightfield,cylinder,tube,plateMask,cartoonLayers,levelsOf,
+return{CSG,toTris,block,shape,shapeLite,cleanShape,stackRect,footCutter,build,cleanParams,IMG_KINDS,figureColored,cleanFigure,skinOf,extrudeMask,heightfield,cylinder,tube,plateMask,cartoonLayers,levelsOf,
  gray,blur,otsu,silhouette,cartoonize,kmeans,bounds,volume,openEdges,grams}})();
 if(typeof module!=='undefined')module.exports=MESH;else window.MESH=MESH;

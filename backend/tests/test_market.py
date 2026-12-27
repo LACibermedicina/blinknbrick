@@ -319,3 +319,14 @@ def test_articulated_examples_in_catalog(client):
     assert {"Braço robótico articulado (exemplo)", "Boneco articulado (exemplo)"} <= names
     rid = next(r["id"] for r in rows if r["name"].startswith("Braço"))
     assert client.get(f"/api/parts/{rid}", headers=h).json()["params"] == {"model": "robo"}
+
+
+def test_shape_part_cleaned(client):
+    """Peça desenhada: o servidor limpa a grade (só 0/1, até 16×16), a altura e o topo; desenho vazio é recusado."""
+    h = user(client)
+    r = client.post("/api/parts", headers=h, json={"name": "L", "kind": "shape", "visibility": "private",
+                                                     "params": {"cells": ["1x0", "111", "1"], "hu": 99, "iface": "x", "extra": 1}})
+    assert r.status_code == 201, r.text
+    p = client.get(f"/api/parts/{r.json()['id']}", headers=h).json()["params"]
+    assert p == {"cells": ["100", "111", "100"], "hu": 12, "iface": "studs", "clr": .12, "foot": .4}
+    assert client.post("/api/parts", headers=h, json={"name": "vazia", "kind": "shape", "params": {"cells": ["000"]}}).status_code == 400

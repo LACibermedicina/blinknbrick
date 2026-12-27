@@ -23,6 +23,8 @@ antes de escrever código. Resumo do que já está implementado e não pode regr
   só cores e estilo (`backend/market.py → clean_figure`, e o servidor recusa imagem nesse tipo). Consentimento obrigatório antes de abrir a foto.
 - **Peças articuladas** (`frontend/assets/joint.js`, editor em `artedit.js`): articulações de pino de desenho próprio (lingueta/garfo,
   furo justo × furo com folga, pino impresso à parte); rotinas guardam só ângulos por junta (`backend/market.py → clean_articulated`).
+- **Peça desenhada** (`shape` em `mesh.js`, editor `sketch.js`): contorno livre na grade de pivôs com a mesma estrutura própria do
+  `block` (folga, chanfro de base, estrela/lâmina); nas montagens usa `shapeLite` (só o exterior), o STL usa a malha completa.
 - **UGC**: aviso de responsabilidade antes de exportar/publicar (`UGC.ok`); `is_public`, `moderation_status`,
   `dmca_takedown_flag` em peças e projetos publicados; `POST /api/admin/takedown`.
 

@@ -1,5 +1,16 @@
 [
  {
+  "version": "0.11.0-alpha",
+  "date": "2026-12-27",
+  "title": "Desenhar peça custom pelo ➕ da caixa",
+  "items": [
+   "➕ A caixa 🧩 Peças custom da Mesa de Montagem ganhou um botão de adicionar: clique nele para desenhar uma peça nova. A peça salva já fica na mão para colocar na placa.",
+   "✏️ Desenho na grade de pivôs: pinte e apague arrastando, desfaça, limpe, ou comece de um modelo (L, T, cruz, U, anel, escada, retângulo). Escolha a altura (placa, tijolo, tijolo duplo), o topo (com pivôs ou liso) e a folga, com prévia 3D, medidas e peso. Casas soltas aparecem em vermelho e ficam de fora.",
+   "🧱 A peça desenhada usa a estrutura própria do Bloco Paramétrico: folga só no contorno, chanfro na base, nervuras de retenção em estrela e em lâmina, e furo onde o desenho é vazado (anel).",
+   "O mesmo ➕ aparece na bandeja de peças custom, no seletor de peças custom do BrickMaster (a peça entra direto no projeto) e no Estúdio, em ✏️ Desenhar o formato. As peças desenhadas abrem com ✏️ Redesenhar e salvar cópia."
+  ]
+ },
+ {
   "version": "0.10.0-alpha",
   "date": "2026-12-27",
   "title": "Peças articuladas com rotinas de movimento",

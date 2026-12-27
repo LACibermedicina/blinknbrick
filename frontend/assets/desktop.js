@@ -39,11 +39,13 @@ async function cpPicker(done){if(!LS.get('token'))return toast('Entre na sua con
   <div class="pgrid" id="cpg" style="max-height:52vh;overflow:auto"><p class="hint">Carregando…</p></div>
   <div class="bar"><button class="b g" data-c="new">🛠️ Criar no Estúdio Paramétrico</button><span style="flex:1"></span><button class="b" data-c="x">Fechar</button></div></div>`;
  document.body.append(d);applyLang(d);const close=()=>d.remove();let qt=0;
- const load=async q=>{const g=$('#cpg',d);try{const rows=await CAT.customList(q,0);g.innerHTML=rows.length?rows.map(p=>`<button class="pcard" data-id="${p.id}"><img alt="" data-th="${p.id}"${p.preview?` src="${esc(p.preview)}"`:''}><b class="no-tr">${esc(p.name)}</b><span class="hint no-tr">${p.kind==='figure'?'🧑 personagem · ':p.kind==='articulated'?'🦾 articulada · ':''}${p.mine?(p.visibility==='public'?'🌐 sua, compartilhada':'🔒 sua, privada'):esc(p.author)}</span></button>`).join(''):'<p class="hint">Nenhuma peça encontrada. Crie uma no 🛠️ Estúdio Paramétrico (inclusive personagens a partir de foto).</p>';applyLang(g);
+ const load=async q=>{const g=$('#cpg',d);try{const rows=await CAT.customList(q,0);g.innerHTML='<button class="pcard pnew" data-c="draw"><span class="pplus" aria-hidden="true">➕</span><b>Desenhar peça</b><span class="hint">pinte o formato na grade</span></button>'+(rows.length?rows.map(p=>`<button class="pcard" data-id="${p.id}"><img alt="" data-th="${p.id}"${p.preview?` src="${esc(p.preview)}"`:''}><b class="no-tr">${esc(p.name)}</b><span class="hint no-tr">${p.kind==='figure'?'🧑 personagem · ':p.kind==='articulated'?'🦾 articulada · ':''}${p.mine?(p.visibility==='public'?'🌐 sua, compartilhada':'🔒 sua, privada'):esc(p.author)}</span></button>`).join(''):'<p class="hint">Nenhuma peça encontrada. Desenhe uma em ➕ ou crie no 🛠️ Estúdio Paramétrico (inclusive personagens a partir de foto).</p>');applyLang(g);
   // miniaturas das peças sem prévia salva (geradas aqui, como no Estúdio)
   for(const p of rows)if(!p.preview&&typeof thumbOf==='function')thumbOf(p).then(src=>{const im=g.querySelector(`[data-th="${p.id}"]`);if(im&&src)im.src=src}).catch(()=>{})}catch(x){g.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}};
  d.onclick=e=>{const t=e.target.closest('[data-id],[data-c]');if(e.target===d)return close();if(!t)return;
   if(t.dataset.c==='x')return close();if(t.dataset.c==='new'){close();return openWin(MODULES.find(m=>m.id==='parts'))}
+  // ➕ desenhar: a peça salva entra direto no projeto
+  if(t.dataset.c==='draw'){close();return SKETCH.open({onSaved:p=>done(p.id)})}
   close();done(+t.dataset.id)};
  $('#cpq',d).oninput=e=>{clearTimeout(qt);qt=setTimeout(()=>load(e.target.value.trim()),350)};load('');$('#cpq',d).focus()}
 
