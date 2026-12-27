@@ -194,7 +194,7 @@ function disarm(){S.armed=null;S.ghost=null;hint();req()}
 function setColor(c,apply=true){S.color=c;$$('.ms-sw [data-c]',root).forEach(b=>b.setAttribute('aria-checked',+b.dataset.c===c));if(apply&&S.sel){push();S.sel.c=c}if(S.ghost)S.ghost.c=c;req()}
 
 /* ---------- HUD ---------- */
-const hintDef='Clique numa peça das caixas (ou numa caixa) e depois na placa · arraste peças montadas · <b>Espaço</b> + mouse ou arrastar o fundo: girar a vista · roda: zoom · Shift + arrastar: mover a vista · <b>R</b> gira · <b>Delete</b> apaga · Ctrl+Z desfaz';
+const hintDef='Clique numa caixa para ver a lista: marque as peças e insira na placa (ou clique numa peça da lista e depois na placa) · arraste peças montadas · <b>Espaço</b> + mouse ou arrastar o fundo: girar a vista · roda: zoom · Shift + arrastar: mover a vista · <b>R</b> gira · <b>Delete</b> apaga · Ctrl+Z desfaz';
 function hint(h){const e=$('.ms-hint',root);if(e){e.innerHTML=h||hintDef;applyLang(e)}}
 function stat(){const e=$('.ms-stat',root);if(e)e.textContent=`${S.items.length} peças${S.sel?` · selecionada: ${S.sel.n}`:''}${S.dirty?' · não salva':''}`}
 function build(){root=document.createElement('div');root.id='mesa';root.hidden=true;
@@ -224,8 +224,9 @@ function wire(){
   if(S.armed&&S.ghost&&!S.ghost.hidden){placeAt(S.ghost,px,py);if(!S.ghost.hidden){add(S.ghost);const o={...S.armed,_m:S.armed._m};S.armed=S.ghost=o;placeAt(o,px,py);return req()}}
   const h=pick(px,py),k=kindOf(h);
   if(k==='item'){S.sel=h;S.drag={mode:'move',it:h,x:e.clientX,y:e.clientY,moved:false};return req()}
-  if(k==='heap'){arm(h.part,h.c);return}
-  if(k==='bin'){openBin(h);return}
+  if(k==='heap'){openBin(h.bin,{at:[e.clientX,e.clientY],mark:h.part});return}
+  if(k==='bin'){openBin(h,{at:[e.clientX,e.clientY]});return}
+  if(!$('.ms-tray',root).hidden&&$('.ms-tray',root).classList.contains('pop'))$('.ms-tray',root).hidden=true;
   S.sel=null;S.drag={mode:'orbit',x:e.clientX,y:e.clientY,click:true};req()});
  cv.addEventListener('pointermove',e=>{const [px,py]=evp(e);S.last=[px,py];const d=S.drag;
   if(S.space&&(!d||d.mode!=='move')){if(S.pm)orbit(e.clientX-S.pm[0],e.clientY-S.pm[1]);S.pm=[e.clientX,e.clientY];return}S.pm=null;
@@ -237,7 +238,7 @@ function wire(){
   if(S.ghost&&S.armed){placeAt(S.ghost,px,py);req()}
   const ad=onAdd(px,py);if(ad!==!!S.addHover){S.addHover=ad;cv.style.cursor=ad?'pointer':'grab';req();if(ad&&!S.armed)hint('<b>➕ Desenhar uma peça custom nova</b>: pinte o formato na grade de pivôs')}if(ad)return;
   const hv=pick(px,py)||null;if(hv!==S.hover){S.hover=hv;cv.style.cursor=hv?'pointer':S.armed?'copy':'grab';req();
-   const k=kindOf(hv);if(!S.armed)hint(k==='heap'?`Clique para pegar: <b class="no-tr">${esc(hv.part.n)}</b>`:k==='bin'?`Caixa <b>${esc(hv.name)}</b>: clique para ver todas as peças`:k==='item'?`<b class="no-tr">${esc(hv.n)}</b> · arraste para mover · Delete apaga`:'')}});
+   const k=kindOf(hv);if(!S.armed)hint(k==='heap'?`<b class="no-tr">${esc(hv.part.n)}</b> · clique para ver a lista da caixa ${esc(hv.bin.icon)} e escolher as peças`:k==='bin'?`Caixa <b>${esc(hv.name)}</b>: clique para ver a lista e escolher as peças`:k==='item'?`<b class="no-tr">${esc(hv.n)}</b> · arraste para mover · Delete apaga`:'')}});
  const end=e=>{const d=S.drag;S.drag=null;if(!d)return;
   if(d.mode==='move'&&d.moved){const it=d.it;trashEl().classList.remove('on');delete it.moving;
    if(overTrash(e)||S.ghost.hidden){S.hist.pop();del(it);toast('Peça apagada.')}else{Object.assign(it,{x:S.ghost.x,y:S.ghost.y,z:S.ghost.z});bake(it);restack()}S.ghost=S.armed;req()}};
@@ -251,7 +252,7 @@ function wire(){
   if(k===' '){e.preventDefault();if(!S.space){S.space=true;root.classList.add('orbit')}return}
   if(k==='Delete'||k==='Backspace'){if(S.sel){e.preventDefault();del(S.sel);toast('Peça apagada.')}return}
   if(k==='r'||k==='R'){e.preventDefault();return rotate()}
-  if(k==='Escape'){S.sel=null;return disarm()}
+  if(k==='Escape'){const t=$('.ms-tray',root);if(t.classList.contains('pop')&&!t.hidden){t.hidden=true;return}S.sel=null;return disarm()}
   if((e.ctrlKey||e.metaKey)&&k.toLowerCase()==='z'){e.preventDefault();return undo()}
   const mv={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]}[k];if(mv&&S.sel){e.preventDefault();nudge(...mv)}});
  document.addEventListener('keyup',e=>{if(e.key===' '){S.space=false;S.pm=null;root&&root.classList.remove('orbit')}});
@@ -262,7 +263,8 @@ function wire(){
   if(d.so)return openSaved(d.so);if(d.sd)return delSaved(d.sd);if(d.ld!=null)return openLocal(+d.ld);
   ({save,list:savedList,new:()=>fresh(false),reset:()=>fresh(true),rot:rotate,undo,del:()=>S.sel?del(S.sel):toast('Selecione uma peça primeiro.'),
    plan:toPlan,shuffle:()=>{makeBins();req();toast('Caixas misturadas.')},ask:()=>{const a=$('.ms-ask',root);a.hidden=!a.hidden;a.hidden||$('.ms-txt',root).focus()},
-   kit:askKit,custom:()=>customTray(),draw:drawNew,studio:()=>openWin(MODULES.find(m=>m.id==='parts')),tclose:()=>{$('.ms-tray',root).hidden=true},sclose:()=>{$('.ms-saved',root).hidden=true}})[d.m]?.()});
+   kit:askKit,custom:()=>customTray(),draw:drawNew,ins:insertMarked,studio:()=>openWin(MODULES.find(m=>m.id==='parts')),tclose:()=>{$('.ms-tray',root).hidden=true},sclose:()=>{$('.ms-saved',root).hidden=true}})[d.m]?.()});
+ root.addEventListener('change',e=>{const t=e.target;if(t.dataset.tall!=null){$$('.ms-tray [data-tc]',root).forEach(x=>x.checked=t.checked);return insCount()}if(t.dataset.tc!=null)insCount()});
  let qt=0;$('.ms-q',root).addEventListener('input',e=>{clearTimeout(qt);qt=setTimeout(()=>search(e.target.value.trim()),350)});
  $('.ms-q',root).addEventListener('keydown',e=>{if(e.key==='Enter'){clearTimeout(qt);search(e.target.value.trim())}});
  $('.ms-txt',root).addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();askKit()}});
@@ -275,11 +277,29 @@ function orbit(dx,dy){S.cam.yaw-=dx*.008;S.cam.pitch=Math.max(.28,Math.min(1.45,
 
 /* ---------- bandeja: conteúdo da caixa, busca, kit ---------- */
 let tray=[];
-function showTray(title,items,note){tray=items;const t=$('.ms-tray',root);t.hidden=false;$('.ms-tt',t).textContent=title;
- $('.ms-tl',t).innerHTML=(note?`<p class="hint">${note}</p>`:'')+(items.length?items.map((it,i)=>`<button class="ms-pc" data-tp="${i}" title="Clique e depois clique na placa"><span class="sw no-tr" style="background:${CAT.rgb(it.color??S.color)}"></span><span class="no-tr">${esc(it.n)}</span>${it.qty?`<span class="hint no-tr">×${it.qty}</span>`:''}</button>`).join(''):'<p class="hint">Nada encontrado.</p>');applyLang(t)}
-function openBin(b){if(b.com)return customTray();
- if(b.sug&&!b.parts.length)return showTray('✨ Sugestões',[],'Descreva o que quer montar (botão ✨ Descrever) e o Brick separa as peças aqui.');
- showTray(`${b.icon} ${b.sug&&b.title?b.title:b.name}`,b.parts,b.tip?esc(b.tip):'Escolha a peça; a cor é a selecionada na paleta (ou a sugerida).')}
+// lista de peças: clique no nome para segurar uma peça e colocar à mão; marque várias e insira todas de uma vez na placa.
+// o: {at:[x,y]} abre discretamente perto do clique (lista da caixa); {mark:part} já vem marcada
+function showTray(title,items,note,o={}){tray=items;const t=$('.ms-tray',root);t.hidden=false;$('.ms-tt',t).textContent=title;t.classList.toggle('pop',!!o.at);
+ $('.ms-tl',t).innerHTML=(note?`<p class="hint">${note}</p>`:'')+(items.length?items.map((it,i)=>`<div class="ms-row${it===o.mark?' mk':''}"><input type="checkbox" data-tc="${i}" aria-label="Marcar ${esc(it.n)}"${it===o.mark?' checked':''}><button class="ms-pc" data-tp="${i}" title="Segurar esta peça e clicar na placa"><span class="sw no-tr" style="background:${CAT.rgb(it.color??S.color)}"></span><span class="no-tr">${esc(it.n)}</span>${it.qty?`<span class="hint no-tr">×${it.qty}</span>`:''}</button></div>`).join('')
+  +`<div class="ms-ins bar"><label class="ck"><input type="checkbox" data-tall> Todas</label><span style="flex:1"></span><button class="b k" data-m="ins" disabled>➕ Inserir na placa</button></div>`:'<p class="hint">Nada encontrado.</p>');
+ if(o.at){const r=root.getBoundingClientRect(),w=Math.min(270,r.width-20);t.style.width=w+'px';t.style.left=Math.max(10,Math.min(r.width-w-130,o.at[0]-r.left-w/2))+'px';
+  t.style.right='auto';const top=o.at[1]-r.top+14;t.style.top=Math.max(10,Math.min(r.height-200,top))+'px'}else{t.style.width=t.style.left=t.style.top='';t.style.right=''}
+ insCount();applyLang(t);const mk=$('.ms-row.mk',t);mk&&mk.scrollIntoView({block:'nearest'})}
+function insCount(){const t=$('.ms-tray',root),n=[...$$('[data-tc]',t)].filter(x=>x.checked).reduce((s,x)=>s+(tray[+x.dataset.tc]?.qty||1),0),b=$('[data-m=ins]',t);
+ if(b){b.disabled=!n;b.textContent=n?`➕ Inserir ${n} na placa`:'➕ Inserir na placa'}const all=$('[data-tall]',t),cs=$$('[data-tc]',t);if(all)all.checked=cs.length&&[...cs].every(x=>x.checked)}
+// lugar livre no chão da placa mais perto do centro (se não houver, empilha no centro)
+function freeSpot(f){const c=[(G-f[0])/2,(G-f[1])/2],cand=[];for(let x=0;x<=G-f[0];x++)for(let y=0;y<=G-f[1];y++)cand.push([x,y,(x-c[0])**2+(y-c[1])**2]);cand.sort((a,b)=>a[2]-b[2]);
+ for(const [x,y] of cand)if(topAt(x,y,f,null)===0)return[x,y];const x=Math.round(c[0]),y=Math.round(c[1]);return[x,y]}
+async function insertMarked(){const t=$('.ms-tray',root),list=[...$$('[data-tc]',t)].filter(x=>x.checked).map(x=>tray[+x.dataset.tc]).filter(Boolean);if(!list.length)return;
+ const b=$('[data-m=ins]',t);b.disabled=true;let n=0,last=null;push();
+ for(const it of list){let mm;try{mm=CAT.cpId(it.p)?await cpMesh(it.p):lp(it.m)}catch(x){toast('⚠ '+ERR.msg(x));continue}
+  for(let q=0;q<(it.qty||1);q++){const r=0,f=foot(mm,r),[x,y]=freeSpot(f),o=bake({p:it.p,n:it.n,c:it.color??S.color,x,y,z:topAt(x,y,f,null),r,m:it.m||null,id:S.seq++,_m:mm});S.items.push(o);last=o;n++}}
+ if(last){S.sel=last;restack();disarm();req();toast(`${n} peça(s) inserida(s) na placa. Arraste para ajustar a posição.`)}t.hidden=true}
+function openBin(b,o={}){if(b.com)return customTray(o);
+ if(b.sug&&!b.parts.length)return showTray('✨ Sugestões',[],'Descreva o que quer montar (botão ✨ Descrever) e o Brick separa as peças aqui.',o);
+ // a peça clicada no monte vira o item correspondente da lista
+ if(o.mark)o={...o,mark:b.parts.find(p=>p.p===o.mark.p&&p.n===o.mark.n)||null};
+ showTray(`${b.icon} ${b.sug&&b.title?b.title:b.name}`,b.parts,b.tip?esc(b.tip):'Marque as peças e insira na placa, ou clique numa para colocar à mão.',o)}
 // "placa 2x4", "rampa 2x3", "tijolo 1 x 6", "liso 2x2"
 function parseLocal(q){const m=/(\d{1,2})\s*[x×]\s*(\d{1,2})/i.exec(q),s=q.toLowerCase();if(!m)return[];const a=Math.min(16,+m[1]),b=Math.min(16,+m[2]),[gx,gy]=[Math.min(a,b),Math.max(a,b)];
  if(!gx)return[];const out=[];const want=k=>s.includes(k);
@@ -315,14 +335,14 @@ async function askKit(){const text=$('.ms-txt',root).value.trim();if(text.length
  showTray(`✨ ${b.title}`,parts,(note?note+'<br>':'')+(kit.tip?esc(kit.tip):''));req()}
 
 // todas as peças customizadas que posso usar: as minhas (inclusive privadas) e as compartilhadas no catálogo público
-async function customTray(){if(!LS.get('token'))return showTray('🧩 Peças custom',[],'Entre na sua conta (🔐) para usar e desenhar peças customizadas na mesa.');
- showTray('🧩 Peças custom',[],'Carregando…');
+async function customTray(o={}){const at=o.at?{at:o.at}:{};const ST=(a,b,c)=>showTray(a,b,c,at);if(!LS.get('token'))return ST('🧩 Peças custom',[],'Entre na sua conta (🔐) para usar e desenhar peças customizadas na mesa.');
+ ST('🧩 Peças custom',[],'Carregando…');
  try{const rows=[];for(let off=0;off<400;off+=60){const r=await CAT.customList('',off);rows.push(...r);if(r.length<60)break}
   const mine=rows.filter(r=>r.mine),others=rows.filter(r=>!r.mine),it=r=>({p:'cp:'+r.id,n:`🧩 ${r.name}${r.mine?(r.visibility==='public'?' · 🌐 compartilhada':' · 🔒 privada'):' · '+r.author}`,m:null});
   const add='<button class="b k ms-add" data-m="draw">➕ ✏️ Desenhar nova peça</button> ';
-  showTray('🧩 Peças custom',[...mine.map(it),...others.map(it)],add+(rows.length?`${mine.length} sua(s) e ${others.length} do acervo e da comunidade. Clique numa peça e depois na placa.`:
+  ST('🧩 Peças custom',[...mine.map(it),...others.map(it)],add+(rows.length?`${mine.length} sua(s) e ${others.length} do acervo e da comunidade. Clique numa peça e depois na placa.`:
    'Ainda não há peças customizadas. <button class="b g" data-m="studio">🛠️ Abrir o Estúdio Paramétrico</button>'))}
- catch(x){showTray('🧩 Peças custom',[],'⚠ '+esc(ERR.msg(x)))}}
+ catch(x){ST('🧩 Peças custom',[],'⚠ '+esc(ERR.msg(x)))}}
 
 /* ---------- salvar / abrir / nova / reiniciar ---------- */
 const data=()=>({v:1,grid:G,src:'mesa',items:snap()});

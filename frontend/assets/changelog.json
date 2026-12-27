@@ -1,5 +1,15 @@
 [
  {
+  "version": "0.12.0-alpha",
+  "date": "2026-12-27",
+  "title": "Lista da caixa: escolher várias peças e inserir na placa",
+  "items": [
+   "🧰 Na Mesa de Montagem, basta clicar em qualquer ponto de uma caixa (sobre as peças, na parede ou no fundo): a lista de itens aparece discretamente ao lado do clique. A peça em que você clicou já vem marcada.",
+   "☑ Marque uma ou várias peças (ou «Todas») e use ➕ Inserir na placa: elas entram de uma vez, lado a lado, nos lugares livres mais perto do centro. Clicar no nome continua servindo para segurar uma peça e colocá-la à mão.",
+   "A lista fecha com ✖, Esc ou um clique fora. A busca e o kit sugerido pelo Brick também aceitam marcar várias peças e inserir tudo, respeitando a quantidade de cada peça do kit."
+  ]
+ },
+ {
   "version": "0.11.0-alpha",
   "date": "2026-12-27",
   "title": "Desenhar peça custom pelo ➕ da caixa",

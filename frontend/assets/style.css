@@ -228,3 +228,9 @@ img.noimg{visibility:hidden}
 .dm .box:has(.sk){max-width:900px;width:min(900px,96vw)}
 .pcard.pnew{border:2px dashed #16a085;background:#effaf6}.pplus{display:grid;place-items:center;height:72px;font-size:34px}
 .ms-add{margin:0 0 6px}
+/* lista discreta da caixa (Mesa de Montagem): marcar várias peças e inserir na placa */
+#mesa .ms-tray.pop{max-height:min(360px,calc(100% - 140px));animation:mspop .16s ease-out;padding:6px 8px}
+@keyframes mspop{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
+.ms-row{display:flex;align-items:center;gap:2px;border-radius:9px}.ms-row>input{flex:none;margin:0 2px 0 4px;width:16px;height:16px}.ms-row.mk{background:#ff8c1a22}
+.ms-ins{position:sticky;bottom:-6px;background:var(--bg2);padding:6px 4px 4px;margin:4px -4px 0;border-top:1px solid var(--bd);border-radius:0 0 10px 10px}
+#mesa .ms-tray.pop .ms-pc{padding:4px 6px}#mesa .ms-tray.pop .hint{margin:2px 0 4px;font-size:12px}
