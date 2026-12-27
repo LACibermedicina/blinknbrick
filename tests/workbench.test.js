@@ -1,10 +1,10 @@
 // node --test: malha leve da Mesa de Montagem (fechada, medidas certas) e busca por medidas.
 const test=require('node:test'),assert=require('node:assert/strict');
 // o módulo roda no navegador: um ambiente mínimo para carregá-lo
-const el=()=>({prepend(){},append(){},classList:{add(){},remove(){},contains:()=>false,toggle(){}},setAttribute(){},style:{},querySelector:()=>null});
+const el=()=>({prepend(){},append(){},addEventListener(){},classList:{add(){},remove(){},contains:()=>false,toggle(){}},setAttribute(){},style:{},querySelector:()=>null});
 global.$=s=>s==='#desk'?el():null;global.$$=()=>[];global.LS={get:(k,d)=>d,set(){}};global.esc=String;global.CAT={rgb:()=>'#ff0000',colors:()=>Promise.resolve([])};
 global.document={createElement:()=>({...el(),innerHTML:'',querySelector:()=>null}),addEventListener(){}};global.addEventListener=()=>{};
-global.MutationObserver=class{observe(){}};global.setTimeout=()=>0;
+global.MutationObserver=class{observe(){}};global.setTimeout=()=>0;global.window={addEventListener(){}};global.requestAnimationFrame=()=>0;
 const src=require('fs').readFileSync(__dirname+'/../frontend/assets/workbench.js','utf8');
 const MESA=new Function(src+';return MESA')();
 const edges=T=>{const m=new Map(),k=(a,b)=>[a,b].map(v=>v.map(x=>x.toFixed(3)).join(',')).sort().join('|');for(const t of T)for(let i=0;i<3;i++){const e=k(t[i],t[(i+1)%3]);m.set(e,(m.get(e)||0)+1)}return m};
