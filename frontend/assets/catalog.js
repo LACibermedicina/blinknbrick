@@ -27,7 +27,7 @@ const CAT=(()=>{
  const imgTag=(src,alt='')=>`<img loading="lazy" alt="${esc(alt)}" src="${esc(src||'')}">`;
  // peça customizada (Estúdio Paramétrico) para as montagens: malha centrada, área em pinos e altura em mm.
  // Malhas muito pesadas (relevo de foto, STL) viram uma caixa do mesmo tamanho na montagem; o STL da peça continua completo.
- const customs=new Map(),CP=8,MAXT=2500;
+ const customs=new Map(),CP=8,MAXT=4000;
  const cpId=p=>{const m=/^cp:(\d+)$/.exec(p||'');return m?+m[1]:null};
  async function custom(id){if(customs.has(id))return customs.get(id);const pr=(async()=>{const part=await api('/api/parts/'+id),raw=await P3.tris(part),b=MESH.bounds(raw);
   const o=[(b.lo[0]+b.hi[0])/2,(b.lo[1]+b.hi[1])/2,b.lo[2]],sz=b.size,w=Math.max(1,Math.round(sz[0]/CP)),l=Math.max(1,Math.round(sz[1]/CP));let tris,simple=false;

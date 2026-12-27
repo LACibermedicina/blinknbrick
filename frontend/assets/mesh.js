@@ -16,6 +16,8 @@
    silhouette {w,h}+img                    contorno recortado e extrudado
    slope_window {tol,ridge,lip,winw,winl,frame,depth,shift}  acervo: telhado 2×2 oco com janela na rampa
    hinge_plate  {tol,clear}                acervo: placa 1×2 + 2×2 com dobradiça impressa já montada
+   figure     {h,cores,style,…}            personagem (cores e estilo de uma foto)
+   articulated {model,h,clr,cores,pose,motions}  peça articulada com rotinas de movimento (joint.js)
    (img = imagem já processada e pequena, guardada como PNG junto da peça) */
 const MESH=(()=>{
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
@@ -100,6 +102,7 @@ function cleanParams(kind,p){p=p&&typeof p==='object'?p:{};
   case 'hinge_plate':return{tol:num(p.tol,0,.3,.1),clear:num(p.clear,.2,.6,.35)};
   case 'stl':return{};
   case 'figure':return cleanFigure(p);
+  case 'articulated':return artLib().clean(p);
   default:throw new Error('Tipo de peça desconhecido')}}
 /* ---------- personagem (proporções próprias do blinknbrick: cabeça grande com antena, corpo e pernas curtos) ----------
    Só cores e opções de estilo; nada de foto, rosto ou medidas da pessoa. */
@@ -144,6 +147,8 @@ function figureColored(params){const p=cleanFigure(params),T=[],hex=[];
  T.hex=hex;return T}
 // STL e prévia usam a mesma geometria; T.hex leva a cor de cada triângulo (o STL ignora)
 function figure(params){return figureColored(params)}
+// peças articuladas ficam em joint.js (carregado depois deste arquivo)
+const artLib=()=>typeof ART!=='undefined'?ART:require('./joint.js');
 const IMG_KINDS=new Set(['relief','litho','cartoon','silhouette']);
 
 /* ---------- peça → triângulos. px = pixels já decodificados da imagem da peça ({width,height,data} RGBA) ---------- */
@@ -155,6 +160,7 @@ function build(kind,params,px){const p=cleanParams(kind,params);
  if(kind==='hinge_plate')return toTris(hingePlate(p));
  if(kind==='block')return block(p);
  if(kind==='figure')return figure(p);
+ if(kind==='articulated')return artLib().build(p);
  if(kind==='brick')return block(cleanParams('block',{gx:p.w,gy:p.l,hu:p.t==='b'?3:1,clr:Math.max(.05,p.tol),hollow:p.hollow}));
  if(!IMG_KINDS.has(kind))throw new Error('Esta peça não é gerada por parâmetros');
  if(!px||!px.width)throw new Error('Imagem da peça ausente');

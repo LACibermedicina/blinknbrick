@@ -4,7 +4,7 @@
    toast, applyLang e openWin de app.js, BM (bm-core.js), MESH (mesh.js), V3D (view3d.js) e QR (qr.js). */
 const KINDS={block:['🧱','Bloco Paramétrico Customizado'],plate:['📐','Placa com furos'],cylinder:['⚪','Cilindro'],tube:['⭕','Bucha / tubo'],brick:['🧱','Bloco (versão anterior)'],
  relief:['🏔️','Foto em relevo'],litho:['💡','Litofania'],cartoon:['🎨','Cartoon 3D'],silhouette:['✂️','Silhueta'],stl:['📦','STL enviado'],
- slope_window:['🏠','Rampa com janela'],hinge_plate:['🔗','Placa articulada'],figure:['🧑','Personagem (a partir de foto)']};
+ slope_window:['🏠','Rampa com janela'],hinge_plate:['🔗','Placa articulada'],figure:['🧑','Personagem (a partir de foto)'],articulated:['🦾','Peça articulada (com rotinas de movimento)']};
 const OSTATUS={requested:['🕓','Aguardando orçamento'],quoted:['💬','Orçamento recebido'],accepted:['🔒','Pago (créditos reservados)'],printing:['🖨️','Imprimindo'],
  ready:['📦','Pronto para entrega'],delivered:['✅','Entregue'],declined:['🚫','Recusado'],cancelled:['✖️','Cancelado']};
 const FIELDS={
@@ -19,7 +19,8 @@ const FIELDS={
  silhouette:[['w','Largura (mm)',10,300,1],['h','Espessura (mm)',.4,50,.1]],
  slope_window:[['tol','Folga do contorno (mm)',0,.3,.05],['winw','Largura da janela (mm)',4,11,.1],['winl','Altura da janela (mm)',3,9,.1]],
  hinge_plate:[['tol','Folga do contorno (mm)',0,.3,.05],['clear','Folga do pino (mm)',.2,.6,.05]],stl:[],
- figure:[['h','Altura total (mm)',30,120,1]]};
+ figure:[['h','Altura total (mm)',30,120,1]],
+ articulated:[['h','Tamanho (mm)',60,200,1],['clr','Folga do pino (mm)',.15,.6,.05]]};
 /* ---------- personagem a partir de foto: a foto é analisada só aqui no navegador e nunca sai dele ----------
    Da foto saem apenas cores (pele, cabelo, roupa) e uma sugestão de cabelo; o personagem tem as proporções do blinknbrick. */
 const FIG_COLORS=[['skin','Pele'],['hair','Cabelo / barba'],['top','Roupa (cima)'],['bottom','Calça / saia'],['shoes','Sapatos'],['accent','Detalhe (antena, boné, base)']];
@@ -57,6 +58,9 @@ const P3={
  async tris(part){if(part.kind==='stl')return P3.parseSTL(await P3.stlBuf(part.id));
   const px=part.img?P3.pixels(await P3.img(part.img)):null;return MESH.build(part.kind,part.params||{},px)},
  slug:s=>(String(s||'peca').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'peca'),
+ // peça articulada: peças separadas com furos + pinos (.zip com instruções) ou todas lado a lado num STL só
+ async saveKit(params,name){if(!await UGC.ok('exportar'))return;const P=ART.parts(params),A=ART.clean(params),J=ART.JOINTS[A.model],enc=new TextEncoder(),rd=`blinknbrick · Peça articulada: ${name||ART.MODELS[A.model].name}\r\n\r\nPeças (${P.length}):\r\n${P.map(q=>' - '+q.name+'.stl  '+q.label).join('\r\n')}\r\n\r\nMontagem: cada pino entra justo de um lado e gira com folga do outro (folga ${A.clr} mm). Imprima os pinos em pé, com 100% de preenchimento; se travar, lixe o pino ou aumente a folga no Estúdio.\r\nArticulações: ${Object.values(J).map(j=>j[0]).join(', ')}.\r\nRotinas de movimento salvas: ${A.motions.map(m=>m.name).join(', ')||'nenhuma'} (abra a peça no Estúdio para tocar).\r\n\r\nPeças pequenas: risco de asfixia. Não indicado para menores de 3 anos.\r\n`;BM.download(BM.zip([...P.map(q=>({name:q.name+'.stl',data:BM.stlBin(q.tris)})),{name:'LEIA-ME.txt',data:enc.encode(rd)}]),P3.slug(name)+'-pecas.zip','application/zip')},
+ async printTris(part){return part.kind==='articulated'?ART.plate(part.params||{}):P3.tris(part)},
  async saveSTL(T,name){if(await UGC.ok('exportar'))BM.download(BM.stlBin(T),P3.slug(name)+'.stl','model/stl')},
  info(T){const b=MESH.bounds(T);return{size:b.size,grams:MESH.grams(T),tris:T.length}},
  fmt:s=>s.map(x=>(+x).toLocaleString('pt-BR',{maximumFractionDigits:1})).join(' × ')+' mm',
@@ -79,7 +83,7 @@ const UGC={ok(what){try{if(sessionStorage.getItem('bnb.ugc')==='1')return Promis
 
 /* ======================= 🛠️ Estúdio Paramétrico ======================= */
 function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3=null,C=null,timer=0,T=[];
- const kill=()=>{v3&&v3.destroy();v3=null};el.__close=kill;
+ let ae=null;const kill=()=>{v3&&v3.destroy();v3=null;ae&&ae.destroy();ae=null};el.__close=kill;
  el.innerHTML=`<div class="area area-studio">🛠️ <b>Estúdio Paramétrico</b> · Geração 3D customizada a partir das suas medidas e imagens</div><div class="tabs" role="tablist" style="margin:0 0 8px"><button role="tab" data-pt="base">🔎 Todas as peças</button><button role="tab" data-pt="mine">🙋 Minhas peças customizadas</button><button role="tab" data-pt="new">➕ Criar peça</button></div><div id="pp"></div>`;
  const pp=$('#pp',el),msg=t=>{const m=$('#p3m',el);m?m.textContent=t:toast(t)};
  const setTab=t=>{if(t!==tab)q='';tab=t;kill();$$('[data-pt]',el).forEach(b=>b.setAttribute('aria-selected',b.dataset.pt===t));t==='base'?list():t==='mine'?mine():creator()};
@@ -118,8 +122,8 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
     <div class="p3d"><canvas class="v3 no-tr" aria-label="Prévia 3D da peça" title="Arraste para girar · roda para zoom"></canvas>
     <div><h3 class="no-tr" style="margin:0 0 4px">${esc(p.name)}</h3><p class="hint"><span class="no-tr">${k[0]}</span> ${esc(k[1])} · por <span class="no-tr">${p.official?'⭐ ':''}${esc(p.author)}</span></p>
      ${p.descr?`<p class="no-tr">${esc(p.descr)}</p>`:''}${p.removed?`<p class="note" style="border-color:#c0392b">⛔ Retirada da base pública por moderação${p.takedown_reason?': <span class="no-tr">'+esc(p.takedown_reason)+'</span>':''}. Só você a vê.</p>`:''}<p class="no-tr hint">📏 ${P3.fmt(inf.size)} · ⚖️ ≈ ${inf.grams} g de PLA (20% de preenchimento)</p>
-     <div class="bar"><button class="b k" data-p3="stl">⬇️ Baixar STL</button><button class="b" data-p3="order">🖨️ Pedir impressão</button>
-      ${p.kind!=='stl'?'<button class="b g" data-p3="tweak">🛠️ Ajustar e salvar cópia</button>':''}
+     <div class="bar"><button class="b k" data-p3="stl">${p.kind==='articulated'?'⬇️ Peças + pinos (.zip)':'⬇️ Baixar STL'}</button><button class="b" data-p3="order">🖨️ Pedir impressão</button>
+      ${p.kind==='articulated'?`<button class="b k" data-p3="artedit">🎛️ Mover e rotinas${p.params?.motions?.length?' ('+p.params.motions.length+')':''}</button><button class="b g" data-p3="stlone">⬇️ STL único</button>`:''}${p.kind!=='stl'&&p.kind!=='articulated'?'<button class="b g" data-p3="tweak">🛠️ Ajustar e salvar cópia</button>':''}
       ${p.mine?`<button class="b g" data-p3="vis">${p.visibility==='public'?'🔒 Tornar privada':'🌐 Compartilhar no catálogo público'}</button><button class="b" style="background:#c0392b" data-p3="del">🗑 Excluir</button>`:''}</div>
      <p id="p3m" class="hint"></p></div></div>`;
    v3=V3D.mount($('canvas',pp),T,{color:'#c8c2b4'});C={detail:p};applyLang(pp)}
@@ -131,6 +135,7 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
   if(!C.kind){pp.innerHTML=`<h4 style="margin:4px 0">📐 A partir de desenho técnico ou medidas</h4><div class="kpick">${DRAW_KINDS.map(k=>`<button data-k="${k}"><i class="no-tr">${KINDS[k][0]}</i>${KINDS[k][1]}</button>`).join('')}<button data-k="ai"><i class="no-tr">🤖</i>Ler desenho técnico (foto ou scan) com IA</button></div>
    <h4 style="margin:10px 0 4px">📷 A partir de uma foto</h4><div class="kpick">${PHOTO_KINDS.map(k=>`<button data-k="${k}"><i class="no-tr">${KINDS[k][0]}</i>${KINDS[k][1]}</button>`).join('')}</div>
    <h4 style="margin:10px 0 4px">🧑 Personagem a partir de foto de pessoa</h4><div class="kpick"><button data-k="figure"><i class="no-tr">🧑</i>Personagem customizado (cores e estilo da foto)</button></div>
+   <h4 style="margin:10px 0 4px">🦾 Peça articulada com movimento</h4><div class="kpick"><button data-k="articulated" data-m="robo"><i class="no-tr">🤖</i>Braço robótico (6 articulações e garra)</button><button data-k="articulated" data-m="boneco"><i class="no-tr">🧑</i>Boneco articulado (cores de uma foto)</button></div>
    <h4 style="margin:10px 0 4px">📦 Peça já digitalizada</h4><div class="kpick"><button data-k="stl"><i class="no-tr">📦</i>Enviar arquivo STL (até 8 MB)</button></div>
    <p class="hint">Fotos: relevo (claro = alto), litofania (para ver contra a luz), cartoon (cada cor vira um degrau: troque o filamento por altura) e silhueta (recorta o contorno escuro).</p>`;
    return applyLang(pp)}
@@ -145,18 +150,20 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
     ${k==='relief'?`<label class="ck"><input type="checkbox" data-f="invert"${C.params.invert?' checked':''}> Inverter (escuro = alto)</label>`:''}
     ${k==='cartoon'?`<label>Cores<input type="number" data-o="colors" min="2" max="8" step="1" value="${C.opts.colors}"></label><label class="ck"><input type="checkbox" data-o="outline"${C.opts.outline?' checked':''}> Contorno</label>`:''}
     ${k==='silhouette'?`<label>Limiar (0–100, vazio = automático)<input type="number" data-o="threshold" min="0" max="100" step="1" value="${C.opts.threshold==null?'':Math.round(C.opts.threshold*100)}"></label><label class="ck"><input type="checkbox" data-o="invert"${C.opts.invert?' checked':''}> Figura clara em fundo escuro</label>`:''}</div>
-    ${k==='figure'?figUI():''}
+    ${k==='figure'?figUI():''}${k==='articulated'?artUI():''}
     ${k==='plate'?`<h4 style="margin:8px 0 2px">Furos passantes <span class="hint">(centro medido do canto inferior esquerdo)</span></h4><div id="p3h"></div><button class="b g" data-p3="hole">➕ Furo</button>`:''}
     <label class="fld"><span>Nome</span><input id="p3n" maxlength="60" class="no-tr" value="${esc(C.name)}"></label>
     <label class="fld"><span>Descrição</span><textarea id="p3d" rows="2" maxlength="600" class="no-tr">${esc(C.descr)}</textarea></label>
     <label class="fld"><span>Quem vê</span><select id="p3v"><option value="private">🔒 Só eu (e o impressor dos meus pedidos)</option><option value="public"${C.vis==='public'?' selected':''}>🌐 Compartilhar no catálogo público (todos os usuários)</option></select></label>
-    <div class="bar"><button class="b k" data-p3="save">💾 Salvar na base</button><button class="b g" data-p3="dl">⬇️ STL</button>${k==='cartoon'?'<button class="b g" data-p3="layers">🎨 STL por cor (.zip)</button>':''}</div><p id="p3m" class="hint"></p></div></div>`;
-  v3=V3D.mount($('canvas',pp),[],{color:'#c8c2b4'});holes();applyLang(pp);
-  if(photo&&C.processed)showImg();if(k==='figure')figPhoto();rebuild(0)}
+    <div class="bar">${C.editId?'<button class="b k" data-p3="saveart">💾 Salvar nesta peça</button>':''}<button class="b ${C.editId?'g':'k'}" data-p3="save">💾 Salvar ${C.editId?'como cópia':'na base'}</button>${k==='articulated'?'<button class="b g" data-p3="kit">⬇️ Peças + pinos (.zip)</button><button class="b g" data-p3="dl">⬇️ STL único</button>':'<button class="b g" data-p3="dl">⬇️ STL</button>'}${k==='cartoon'?'<button class="b g" data-p3="layers">🎨 STL por cor (.zip)</button>':''}</div><p id="p3m" class="hint"></p></div></div>`;
+  if(k==='articulated'){const cv=$('canvas',pp);cv.classList.add('v3a');cv.title='Clique numa peça e arraste para movê-la · arraste o fundo para girar a vista · roda para zoom';
+   ae=ARTED.mount({cv,panel:$('#artp',pp),C,info:t=>{const i=$('#p3i',pp);if(i)i.textContent=t},msg,changed:()=>{}})}
+  else v3=V3D.mount($('canvas',pp),[],{color:'#c8c2b4'});holes();applyLang(pp);
+  if(photo&&C.processed)showImg();if(k==='figure'||(k==='articulated'&&C.params.model==='boneco'))figPhoto();rebuild(0)}
  function holes(){const h=$('#p3h',pp);if(!h)return;const H=C.params.holes||(C.params.holes=[]);
   h.innerHTML=H.length?H.map((o,i)=>`<div class="bar hrow"><label>x<input type="number" step=".1" data-h="${i}" data-hk="x" value="${o.x}"></label><label>y<input type="number" step=".1" data-h="${i}" data-hk="y" value="${o.y}"></label><label>Ø<input type="number" step=".1" data-h="${i}" data-hk="d" value="${o.d}"></label><button class="b" style="background:#c0392b" data-hx="${i}" aria-label="Remover furo">✖</button></div>`).join(''):'<p class="hint">Sem furos.</p>'}
  function showImg(){const i=$('#p3img',pp);if(i&&C.img)i.src=C.img}
- function figUI(){const P=C.params;C.fpick=C.fpick||'skin';
+ function figUI(art){const P=C.params;C.fpick=C.fpick||'skin';
   return`<div class="note fgbox"><b>📷 Cores a partir de uma foto</b> <span class="hint">(opcional)</span>
    <p class="hint">A foto é analisada só neste navegador: ela <b>não é enviada nem guardada</b>. A peça leva apenas as cores e o estilo escolhidos. O personagem segue as proporções do blinknbrick (cabeça grande com antena, corpo curto): não é um retrato da pessoa.</p>
    <label class="ck"><input type="checkbox" id="fgok"${C.fok?' checked':''}> A foto é minha ou tenho autorização da pessoa (e do responsável legal, se ela tiver menos de 18 anos).</label>
@@ -165,7 +172,11 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
    <div class="fgpick">${FIG_COLORS.map(([k,l])=>`<label><button type="button" class="fgsw" data-p3="fpick" data-fk="${k}" aria-pressed="${C.fpick===k}" title="Escolher esta cor tocando na foto">🎯</button><input type="color" data-f="${k}" value="${esc(P[k])}" aria-label="${l}"><span>${l}</span></label>`).join('')}</div></div>
    <div class="frm2"><label>Cabelo<select data-f="style">${FIG_STYLES.map(([v,l])=>`<option value="${v}"${P.style===v?' selected':''}>${l}</option>`).join('')}</select></label>
     <label class="ck"><input type="checkbox" data-f="glasses"${P.glasses?' checked':''}> Óculos</label><label class="ck"><input type="checkbox" data-f="beard"${P.beard?' checked':''}> Barba</label>
-    <label class="ck"><input type="checkbox" data-f="cap"${P.cap?' checked':''}> Boné</label><label class="ck"><input type="checkbox" data-f="base"${P.base!==false?' checked':''}> Base de encaixe 2×2</label></div>`}
+    <label class="ck"><input type="checkbox" data-f="cap"${P.cap?' checked':''}> Boné</label>${art?'':`<label class="ck"><input type="checkbox" data-f="base"${P.base!==false?' checked':''}> Base de encaixe 2×2</label>`}</div>`}
+ // peça articulada: modelo, cores (o boneco usa as mesmas cores de foto do personagem) e o painel de articulações e rotinas (artedit.js)
+ function artUI(){const P=ART.clean(C.params);return`<div class="frm2"><label>Modelo<select data-f="model">${Object.entries(ART.MODELS).map(([v,m])=>`<option value="${v}"${P.model===v?' selected':''}>${m.name}</option>`).join('')}</select></label></div>
+   ${P.model==='boneco'?figUI(true):`<div class="fgpick">${[['top','Corpo'],['bottom','Base'],['accent','Juntas e garra']].map(([k,l])=>`<label><input type="color" data-f="${k}" value="${P[k]}" aria-label="${l}"><span>${l}</span></label>`).join('')}</div>`}
+   <div id="artp" class="artp"></div>`}
  // mostra a foto (só na tela) e permite pegar a cor tocando nela
  function figPhoto(){const cv=$('#fgc',pp),cl=$('[data-p3=fclear]',pp);if(!cv)return;cl&&(cl.hidden=!C.fimg);if(!C.fimg){cv.hidden=true;return}
   const px=P3.pixels(C.fimg,260);cv.width=px.width;cv.height=px.height;cv.getContext('2d').putImageData(px,0,0);cv.hidden=false;
@@ -175,7 +186,8 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
  function figSync(){const P=MESH.cleanFigure(C.params);for(const [k] of FIG_COLORS){const i=$(`input[data-f="${k}"]`,pp);if(i)i.value=P[k]}
   const st=$('select[data-f="style"]',pp);if(st)st.value=P.style;if(P.skin!==C.params.skin&&C.params.skin){C.params.skin=P.skin;msg('Tom de pele ajustado: o amarelo clássico de bonecos de montar não é usado.')}}
  function rebuild(ms=250){clearTimeout(timer);timer=setTimeout(()=>{const inf=$('#p3i',pp);if(!inf)return;
-   try{if(C.kind==='stl')T=C.stlT||[];else if(PHOTO_KINDS.includes(C.kind)&&!C.processed){T=[];inf.textContent='Escolha uma foto para começar.';v3&&v3.set([]);return}
+   try{if(C.kind==='articulated'){if(!ae)return;ae.refresh();T=MESH.build('articulated',C.params);return}
+    if(C.kind==='stl')T=C.stlT||[];else if(PHOTO_KINDS.includes(C.kind)&&!C.processed){T=[];inf.textContent='Escolha uma foto para começar.';v3&&v3.set([]);return}
     else T=MESH.build(C.kind,C.params,C.processed);
     if(!T.length){inf.textContent=C.kind==='stl'?'Escolha um arquivo .stl.':'';v3&&v3.set([]);return}
     const i=P3.info(T);inf.textContent=`📏 ${P3.fmt(i.size)} · ⚖️ ≈ ${i.grams} g · ${i.tris.toLocaleString('pt-BR')} triângulos`;v3&&v3.set(T)}
@@ -186,12 +198,17 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
   if(k==='silhouette'){const m=MESH.silhouette(px,{threshold:C.opts.threshold??undefined,invert:C.opts.invert}),d=new Uint8ClampedArray(px.data.length);
    for(let i=0;i<m.length;i++){const v=m[i]?0:255;d[4*i]=d[4*i+1]=d[4*i+2]=v;d[4*i+3]=m[i]?255:0}out={width:px.width,height:px.height,data:d}}
   C.img=P3.png(out);C.processed=out;showImg();rebuild(0)}
+ // peça articulada já salva (sua): grava pose, rotinas e cores nela mesma
+ async function saveArt(){const b=$('[data-p3=saveart]',pp);b.disabled=true;msg('Salvando…');
+  try{const T2=MESH.build('articulated',C.params),i=P3.info(T2);await api('/api/parts/'+C.editId,{method:'PATCH',body:JSON.stringify({name:($('#p3n',pp).value.trim()||C.name).slice(0,60),descr:$('#p3d',pp).value.trim().slice(0,600),params:ART.clean(C.params),preview:V3D.thumb(T2,160,'#c8c2b4'),size_mm:i.size,grams:i.grams})});
+   msg(`Salvo: ${ART.clean(C.params).motions.length} rotina(s) nesta peça.`);toast('Peça articulada atualizada!')}catch(x){msg('⚠ '+ERR.msg(x))}finally{b.isConnected&&(b.disabled=false)}}
+ function setTabSilent(t){tab=t;$$('[data-pt]',el).forEach(b=>b.setAttribute('aria-selected',b.dataset.pt===t))}
  async function save(){const b=$('[data-p3=save]',pp);if(!T.length)return msg('Nada para salvar ainda.');b.disabled=true;msg('Salvando…');
   try{if($('#p3v',pp).value==='public'&&!await UGC.ok('publicar'))return msg('');
    const i=P3.info(T),body={name:($('#p3n',pp).value.trim()||KINDS[C.kind][1]).slice(0,60),descr:$('#p3d',pp).value.trim().slice(0,600),kind:C.kind,
     params:C.kind==='stl'?{}:{...MESH.cleanParams(C.kind,C.params),...(C.ref?{ref:C.ref}:{})},img:PHOTO_KINDS.includes(C.kind)?C.img:null,stl_b64:C.kind==='stl'?C.stlB64:null,
     preview:V3D.thumb(T,160,'#c8c2b4'),size_mm:i.size,grams:i.grams,visibility:$('#p3v',pp).value};
-   const r=await api('/api/parts',{method:'POST',body:JSON.stringify(body)});toast('Peça salva na base!');scope='mine';setTab('base');detail(r.id)}
+   const r=await api('/api/parts',{method:'POST',body:JSON.stringify(body)});toast(C.kind==='articulated'?`Peça articulada salva com ${(body.params.motions||[]).length} rotina(s)!`:'Peça salva na base!');scope='mine';setTab('base');detail(r.id)}
   catch(x){msg('⚠ '+ERR.msg(x))}finally{b.isConnected&&(b.disabled=false)}}
  async function readDrawing(img){let im=img;if(!im){const f=await P3.pick('image/*');if(!f)return;im=await P3.img(await P3.readURL(f))}msg('Lendo as medidas com IA… (alguns segundos)');
   try{const px=P3.pixels(im,1600),cv=document.createElement('canvas');cv.width=px.width;cv.height=px.height;cv.getContext('2d').putImageData(px,0,0);
@@ -202,6 +219,7 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
   catch(x){msg('⚠ '+ERR.msg(x))}}
 
  pp.oninput=e=>{const t=e.target;if(!C||!C.kind)return;
+  if(t.dataset.f==='model'&&C.kind==='articulated'){if(e.type!=='change')return;const nm=Object.values(ART.MODELS).some(m=>m.name===C.name)?ART.MODELS[t.value].name:C.name;kill();return creator({...C,name:nm,params:{...ART.clean({model:t.value}),motions:ART.presets(t.value)}})}
   if(t.dataset.f){const f=t.dataset.f;C.params[f]=t.type==='checkbox'?t.checked:t.tagName==='SELECT'||t.type==='color'?t.value:t.value===''?undefined:+t.value;rebuild()}
   if(t.id==='fgok'){C.fok=t.checked;const b=$('[data-p3=fphoto]',pp);if(b)b.disabled=!t.checked}
   if(t.dataset.h!=null){C.params.holes[+t.dataset.h][t.dataset.hk]=+t.value;rebuild()}
@@ -211,7 +229,9 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
  pp.onclick=async e=>{const t=e.target.closest('[data-p3],[data-pid],[data-k],[data-hx]');if(!t)return;const d=t.dataset;
   try{
    if(d.pid)return detail(+d.pid);
-   if(d.k){if(d.k==='ai')return readDrawing();return creator({kind:d.k,params:MESH.cleanParams(d.k==='stl'?'stl':d.k,{}),name:'',descr:'',vis:'private',opts:{colors:4,outline:true,threshold:null,invert:false}})}
+   if(d.k){if(d.k==='ai')return readDrawing();if(d.k==='articulated'){const pr=ART.clean({model:d.m});pr.motions=ART.presets(d.m);
+     return creator({kind:'articulated',params:pr,name:ART.MODELS[d.m].name,descr:'',vis:'private',opts:{}})}
+    return creator({kind:d.k,params:MESH.cleanParams(d.k==='stl'?'stl':d.k,{}),name:'',descr:'',vis:'private',opts:{colors:4,outline:true,threshold:null,invert:false}})}
    if(d.hx!=null){C.params.holes.splice(+d.hx,1);holes();return rebuild()}
    switch(d.p3){
     case 'new':return setTab('new');
@@ -228,10 +248,14 @@ function partsMod(el){let tab='base',scope='all',q='',kindF='',mineF='',off=0,v3
     case 'stlfile':{const f=await P3.pick('.stl');if(!f)return;if(f.size>8e6)return msg('⚠ Arquivo grande demais (máx. 8 MB).');const buf=await f.arrayBuffer();C.stlT=P3.parseSTL(buf);
      if(!C.stlT.length)return msg('⚠ Arquivo não parece ser um STL.');C.stlB64=P3.b64(buf);if(!C.name)C.name=f.name.replace(/\.stl$/i,'').slice(0,60);$('#p3n',pp).value=C.name;return rebuild(0)}
     case 'save':return save();
-    case 'dl':return T.length?P3.saveSTL(T,$('#p3n',pp)?.value||C.detail?.name):msg('Nada para baixar ainda.');
+    case 'saveart':return saveArt();
+    case 'kit':return P3.saveKit(C.params,$('#p3n',pp)?.value||C.name);
+    case 'stlone':return P3.saveSTL(ART.plate(C.detail.params),C.detail.name);
+    case 'artedit':{const p=C.detail;kill();setTabSilent('new');const pr=ART.clean(p.params);if(p.official&&!pr.motions.length)pr.motions=ART.presets(pr.model);return creator({kind:'articulated',params:pr,name:p.official?p.name.replace(/ \(exemplo\)$/,''):p.name,descr:p.descr||'',vis:p.visibility,opts:{},editId:p.mine?p.id:null})}
+    case 'dl':if(C.kind==='articulated')return P3.saveSTL(ART.plate(C.params),$('#p3n',pp)?.value||C.name);return T.length?P3.saveSTL(T,$('#p3n',pp)?.value||C.detail?.name):msg('Nada para baixar ainda.');
     case 'layers':{if(!C.processed)return;const L=MESH.cartoonLayers(C.params,C.processed);
      return BM.download(BM.zip(L.map((x,i)=>({name:`cor-${i+1}-${x.color.slice(1)}.stl`,data:BM.stlBin(x.tris)}))),P3.slug(C.name)+'-cores.zip','application/zip')}
-    case 'stl':return P3.saveSTL(T,C.detail.name);
+    case 'stl':return C.detail.kind==='articulated'?P3.saveKit(C.detail.params,C.detail.name):P3.saveSTL(T,C.detail.name);
     case 'order':return NET.order(C.detail);
     case 'tweak':{const p=C.detail,px=p.img?P3.pixels(await P3.img(p.img)):null;kill();
      return creator({kind:p.kind,params:{...MESH.cleanParams(p.kind,{}),...p.params},name:(p.name+' (ajustada)').slice(0,60),descr:p.descr,vis:'private',opts:{colors:4,outline:true,threshold:null,invert:false},img:p.img,processed:px})}

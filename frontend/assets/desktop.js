@@ -29,9 +29,9 @@ addEventListener('message',e=>{if(e.origin!==location.origin)return;const f=bric
  if(m.t==='cpGet'&&m.id>0)meshOf(+m.id).then(mesh=>reply({t:'cpMesh',id:+m.id,mesh})).catch(()=>reply({t:'cpFail',id:+m.id}));
  if(m.t==='cpPick')cpPicker(id=>meshOf(id).then(mesh=>reply({t:'cpAdd',id,mesh})).catch(x=>toast('⚠ '+ERR.msg(x))));
  if(m.t==='cpFull'&&Array.isArray(m.ids))(async()=>{const meshes={};
-  for(const id of m.ids.slice(0,200)){try{const part=await api('/api/parts/'+(+id));meshes[+id]=(await P3.tris(part)).map(t=>t.map(v=>[+v[0],+v[1],+v[2]]))}catch{}}
+  for(const id of m.ids.slice(0,200)){try{const part=await api('/api/parts/'+(+id));meshes[+id]=(await P3.printTris(part)).map(t=>t.map(v=>[+v[0],+v[1],+v[2]]))}catch{}}
   reply({t:'cpFullRes',req:m.req,meshes})})();
- if(m.t==='cpStl'&&m.id>0)(async()=>{try{const part=await api('/api/parts/'+m.id);await P3.saveSTL(await P3.tris(part),part.name)}catch(x){toast('⚠ '+ERR.msg(x))}})()});
+ if(m.t==='cpStl'&&m.id>0)(async()=>{try{const part=await api('/api/parts/'+m.id);if(part.kind==='articulated')await P3.saveKit(part.params,part.name);else await P3.saveSTL(await P3.tris(part),part.name)}catch(x){toast('⚠ '+ERR.msg(x))}})()});
 // seletor de peça custom para os projetos: as suas (inclusive privadas) e as compartilhadas no catálogo público
 async function cpPicker(done){if(!LS.get('token'))return toast('Entre na sua conta (🔐) para usar peças customizadas nos projetos.');
  const d=document.createElement('div');d.className='dm';d.innerHTML=`<div class="box" role="dialog" aria-modal="true" aria-labelledby="cph" style="max-width:620px">
@@ -39,7 +39,7 @@ async function cpPicker(done){if(!LS.get('token'))return toast('Entre na sua con
   <div class="pgrid" id="cpg" style="max-height:52vh;overflow:auto"><p class="hint">Carregando…</p></div>
   <div class="bar"><button class="b g" data-c="new">🛠️ Criar no Estúdio Paramétrico</button><span style="flex:1"></span><button class="b" data-c="x">Fechar</button></div></div>`;
  document.body.append(d);applyLang(d);const close=()=>d.remove();let qt=0;
- const load=async q=>{const g=$('#cpg',d);try{const rows=await CAT.customList(q,0);g.innerHTML=rows.length?rows.map(p=>`<button class="pcard" data-id="${p.id}"><img alt="" data-th="${p.id}"${p.preview?` src="${esc(p.preview)}"`:''}><b class="no-tr">${esc(p.name)}</b><span class="hint no-tr">${p.kind==='figure'?'🧑 personagem · ':''}${p.mine?(p.visibility==='public'?'🌐 sua, compartilhada':'🔒 sua, privada'):esc(p.author)}</span></button>`).join(''):'<p class="hint">Nenhuma peça encontrada. Crie uma no 🛠️ Estúdio Paramétrico (inclusive personagens a partir de foto).</p>';applyLang(g);
+ const load=async q=>{const g=$('#cpg',d);try{const rows=await CAT.customList(q,0);g.innerHTML=rows.length?rows.map(p=>`<button class="pcard" data-id="${p.id}"><img alt="" data-th="${p.id}"${p.preview?` src="${esc(p.preview)}"`:''}><b class="no-tr">${esc(p.name)}</b><span class="hint no-tr">${p.kind==='figure'?'🧑 personagem · ':p.kind==='articulated'?'🦾 articulada · ':''}${p.mine?(p.visibility==='public'?'🌐 sua, compartilhada':'🔒 sua, privada'):esc(p.author)}</span></button>`).join(''):'<p class="hint">Nenhuma peça encontrada. Crie uma no 🛠️ Estúdio Paramétrico (inclusive personagens a partir de foto).</p>';applyLang(g);
   // miniaturas das peças sem prévia salva (geradas aqui, como no Estúdio)
   for(const p of rows)if(!p.preview&&typeof thumbOf==='function')thumbOf(p).then(src=>{const im=g.querySelector(`[data-th="${p.id}"]`);if(im&&src)im.src=src}).catch(()=>{})}catch(x){g.innerHTML=`<p>⚠ ${esc(ERR.msg(x))}</p>`}};
  d.onclick=e=>{const t=e.target.closest('[data-id],[data-c]');if(e.target===d)return close();if(!t)return;

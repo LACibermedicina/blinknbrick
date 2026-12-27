@@ -213,3 +213,12 @@ img.noimg{visibility:hidden}
 .fgpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 10px;margin-top:6px}
 .fgpick label{display:flex;align-items:center;gap:6px;font-size:12px}.fgpick input[type=color]{width:34px;height:26px;padding:0;border:1px solid var(--bd);border-radius:6px;background:none}
 .fgsw{border:1px solid var(--bd);background:var(--bg);border-radius:7px;padding:2px 5px;cursor:pointer;font-size:12px}.fgsw[aria-pressed=true]{background:var(--ac);color:#fff;border-color:var(--ac)}
+/* 🦾 peça articulada */
+.v3a{height:400px;cursor:grab}
+.artp .ajs{display:grid;gap:2px}.ajr{display:grid;grid-template-columns:120px 1fr 46px;align-items:center;gap:6px;font-size:12px;padding:2px 6px;border-radius:8px}
+.ajr.on{background:#fff3e0;outline:1px solid #ffb74d}.ajr input{width:100%}.ajr b{text-align:right;font-variant-numeric:tabular-nums}
+.amlist{display:grid;gap:6px;margin:6px 0}.amr{border:1px solid var(--bd);border-radius:10px;padding:6px 8px;background:var(--card,#fff)}.amr.on{border-color:#2d7ff9;box-shadow:0 0 0 1px #2d7ff922}
+.amr input[data-mn]{flex:1;min-width:90px}.amt{flex-wrap:wrap;gap:4px 8px;font-size:12px}.chip{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--bd);border-radius:999px;padding:1px 8px;font-size:11.5px}
+.amtl{font-size:11px;margin-top:2px}
+.p3d>div:has(>.v3a){position:sticky;top:0;z-index:1}
+.fgc[hidden]{display:none}

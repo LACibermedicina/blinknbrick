@@ -286,3 +286,36 @@ def test_figure_part_keeps_only_colors_and_style(client):
     # com imagem é recusado (personagem não guarda foto)
     r = client.post("/api/parts", headers=h, json=body | {"img": "data:image/png;base64,iVBORw0KGgo="})
     assert r.status_code == 400
+
+
+def test_articulated_part_routines(client):
+    """Peça articulada: o servidor limpa modelo, pose e rotinas; só o dono grava rotinas na peça, e só em peça articulada."""
+    h = user(client)
+    body = {"name": "Meu robô", "kind": "articulated", "visibility": "private", "size_mm": [100, 30, 80], "grams": 20,
+            "params": {"model": "robo", "h": 999, "pose": {"cotovelo": 500, "xx": 1}, "foto": "data:image/png;base64,AA",
+                       "motions": [{"name": "Pegar<script>", "target": ["giro", "nada"], "loop": 1,
+                                    "keys": [{"t": 2, "a": {"giro": 90}}, {"t": -1, "a": {"giro": 0, "garraA": 99}}, {"t": 1, "a": {"zz": 3}}]}]}}
+    pid = client.post("/api/parts", headers=h, json=body).json()["id"]
+    p = client.get(f"/api/parts/{pid}", headers=h).json()["params"]
+    assert p["model"] == "robo" and p["h"] == 200 and p["pose"] == {"cotovelo": 135} and "foto" not in p
+    m = p["motions"][0]
+    assert m["name"] == "Pegarscript" and m["target"] == ["giro"] and m["loop"] is True and m["on"] is True
+    assert m["keys"] == [{"t": 0, "a": {"giro": 0, "garraA": 45}}, {"t": 2, "a": {"giro": 90}}]
+    # grava novas rotinas na própria peça
+    new = {"model": "robo", "motions": [{"name": "Varredura", "target": "all", "keys": [{"t": 0, "a": {"giro": -90}}, {"t": 2, "a": {"giro": 90}}]}]}
+    assert client.patch(f"/api/parts/{pid}", headers=h, json={"params": new, "size_mm": [90, 30, 70]}).status_code == 204
+    p = client.get(f"/api/parts/{pid}", headers=h).json()
+    assert [x["name"] for x in p["params"]["motions"]] == ["Varredura"] and p["params"]["motions"][0]["target"] == "all"
+    # outro usuário não grava; peça não articulada não aceita params
+    assert client.patch(f"/api/parts/{pid}", headers=user(client), json={"params": new}).status_code == 404
+    other = client.post("/api/parts", headers=h, json={"name": "Bloco", "kind": "block", "params": {}}).json()["id"]
+    assert client.patch(f"/api/parts/{other}", headers=h, json={"params": new}).status_code == 400
+
+
+def test_articulated_examples_in_catalog(client):
+    h = user(client)
+    rows = client.get("/api/parts?scope=all&kind=articulated", headers=h).json()
+    names = {r["name"] for r in rows}
+    assert {"Braço robótico articulado (exemplo)", "Boneco articulado (exemplo)"} <= names
+    rid = next(r["id"] for r in rows if r["name"].startswith("Braço"))
+    assert client.get(f"/api/parts/{rid}", headers=h).json()["params"] == {"model": "robo"}

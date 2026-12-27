@@ -53,7 +53,7 @@ def _packs(raw: str) -> dict[str, dict]:
 
 
 PACKS = _packs(os.getenv("CREDIT_PACKS", "20:2000,50:4800,100:9000"))
-PART_KINDS = {"plate", "cylinder", "tube", "brick", "relief", "litho", "cartoon", "silhouette", "stl", "slope_window", "hinge_plate", "block", "figure"}
+PART_KINDS = {"plate", "cylinder", "tube", "brick", "relief", "litho", "cartoon", "silhouette", "stl", "slope_window", "hinge_plate", "block", "figure", "articulated"}
 FIG_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 FIG_STYLES = {"curto", "comprido", "coque", "cacheado", "careca"}
 
@@ -74,6 +74,70 @@ def clean_figure(p: dict) -> dict:
         out[k] = bool(p.get(k))
     out["base"] = p.get("base") is not False
     return out
+# peça articulada (frontend/assets/joint.js): juntas de cada modelo com [mínimo, máximo] em graus
+ART_JOINTS = {
+    "boneco": {"cabeca": (-90, 90), "bracoE": (-180, 180), "bracoD": (-180, 180), "pernaE": (-80, 80), "pernaD": (-80, 80)},
+    "robo": {"giro": (-180, 180), "ombro": (-90, 90), "cotovelo": (-35, 135), "pulso": (-90, 90), "garraA": (-8, 45), "garraB": (-8, 45)},
+}
+ART_H = {"boneco": (60.0, 160.0, 90.0), "robo": (60.0, 200.0, 110.0)}
+
+
+def _num(v, lo, hi, d):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return d
+    return d if x != x else max(lo, min(hi, x))
+
+
+def _angles(J: dict, a) -> dict:
+    out = {}
+    if isinstance(a, dict):
+        for k, v in list(a.items())[:20]:
+            if k in J:
+                try:
+                    x = float(v)
+                except (TypeError, ValueError):
+                    continue
+                if x == x:
+                    out[k] = round(max(J[k][0], min(J[k][1], x)), 1)
+    return out
+
+
+def clean_articulated(p: dict) -> dict:
+    """Peça articulada: modelo, tamanho, folga, cores, pose e rotinas (quadros com ângulos por junta). Nenhuma imagem."""
+    model = p.get("model") if p.get("model") in ART_JOINTS else "boneco"
+    J, (h0, h1, hd) = ART_JOINTS[model], ART_H[model]
+    out = {"model": model, "h": _num(p.get("h"), h0, h1, hd), "clr": _num(p.get("clr"), .15, .6, .35)}
+    for k in ("skin", "hair", "top", "bottom", "shoes", "accent"):
+        v = str(p.get(k, ""))
+        if FIG_HEX.match(v):
+            out[k] = v.lower()
+    if model == "boneco":
+        out["style"] = p.get("style") if p.get("style") in FIG_STYLES else "curto"
+        for k in ("glasses", "beard", "cap"):
+            out[k] = bool(p.get(k))
+    out["pose"] = _angles(J, p.get("pose"))
+    motions = []
+    for m in (p.get("motions") if isinstance(p.get("motions"), list) else [])[:12]:
+        if not isinstance(m, dict) or not isinstance(m.get("keys"), list):
+            continue
+        keys = []
+        for k in m["keys"][:400]:
+            if isinstance(k, dict):
+                a = _angles(J, k.get("a"))
+                if a:
+                    keys.append({"t": round(_num(k.get("t"), 0, 120, 0), 3), "a": a})
+        if not keys:
+            continue
+        keys.sort(key=lambda k: k["t"])
+        tg = [x for x in dict.fromkeys(m.get("target") or []) if x in J] if isinstance(m.get("target"), list) else []
+        name = re.sub(r"[\x00-\x1f<>]", "", str(m.get("name") or "Rotina")).strip()[:40] or "Rotina"
+        motions.append({"name": name, "target": tg or "all", "loop": bool(m.get("loop")), "on": m.get("on") is not False, "keys": keys})
+    out["motions"] = motions
+    return out
+
+
 IMG_KINDS = {"relief", "litho", "cartoon", "silhouette"}
 TECHS = {"FDM", "SLA", "SLS", "outra"}
 DELIVERY = {"retirada", "entrega", "correio"}
@@ -427,6 +491,11 @@ class PartPatch(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=60)
     descr: str | None = Field(None, max_length=600)
     visibility: str | None = None
+    # só para peças articuladas: pose, rotinas e cores (e a miniatura/medidas da nova pose)
+    params: dict | None = None
+    preview: str | None = Field(None, max_length=200_000)
+    size_mm: list[float] | None = Field(None, max_length=3)
+    grams: float | None = Field(None, ge=0, le=100_000)
 
 
 def _stl_ok(b: bytes) -> bool:
@@ -456,8 +525,10 @@ async def part_add(b: PartIn, c=Depends(core.need("builder"))):
     b.params.pop("ref", None)  # o motor 3D não fica vinculado ao código da peça
     if b.kind == "figure":
         b.params = clean_figure(b.params)
+    if b.kind == "articulated":
+        b.params = clean_articulated(b.params)
     params = json.dumps(b.params, ensure_ascii=False)
-    if len(params) > 20_000:
+    if len(params) > (200_000 if b.kind == "articulated" else 20_000):
         raise HTTPException(413, "Parâmetros grandes demais")
     for v, n in ((b.img, "Imagem"), (b.preview, "Prévia")):
         if v is not None and not DATAURL.match(v):
@@ -562,6 +633,21 @@ async def part_patch(pid: int, b: PartPatch, c=Depends(core.need("builder"))):
     uid = uid_of(c)
     if b.visibility not in (None, "private", "public"):
         raise HTTPException(400, "Visibilidade inválida")
+    if b.params is not None:
+        kind = await pool().fetchval("SELECT kind FROM parts WHERE id=$1 AND owner_id=$2", pid, uid)
+        if kind is None:
+            raise HTTPException(404, "Peça não encontrada")
+        if kind != "articulated":
+            raise HTTPException(400, "Só peças articuladas podem ser ajustadas por aqui")
+        if b.preview is not None and not DATAURL.match(b.preview):
+            raise HTTPException(400, "Prévia inválida (use PNG ou JPEG)")
+        params = json.dumps(clean_articulated(b.params), ensure_ascii=False)
+        if len(params) > 200_000:
+            raise HTTPException(413, "Rotinas grandes demais")
+        await pool().execute(
+            "UPDATE parts SET params=$3::jsonb,preview=COALESCE($4,preview),size_mm=COALESCE($5::jsonb,size_mm),grams=COALESCE($6,grams),updated_at=now() "
+            "WHERE id=$1 AND owner_id=$2", pid, uid, params, b.preview,
+            json.dumps([round(float(x), 2) for x in b.size_mm]) if b.size_mm else None, b.grams)
     r = await pool().execute(
         "UPDATE parts SET name=COALESCE($3,name),descr=COALESCE($4,descr),visibility=COALESCE($5,visibility),updated_at=now() "
         "WHERE id=$1 AND owner_id=$2", pid, uid, core.txt(b.name, 60) if b.name else None,
@@ -585,15 +671,23 @@ SYSTEM_PARTS = [
     {"key": "hinge_plate_1x2_2x2", "name": "Placa articulada 1×2 + 2×2 (Encaixe Padrão 8mm)", "kind": "hinge_plate", "size": [31.6, 15.8, 5.6], "grams": 1.0,
      "descr": "Articulação impressa já montada (print-in-place): placas 1×2 e 2×2 de desenho próprio unidas por pino com folga. "
               "Imprima deitada, sem suporte; se travar, aumente a folga do pino."},
+    {"key": "articulated_robo", "name": "Braço robótico articulado (exemplo)", "kind": "articulated", "size": [103.3, 30.8, 83.4], "grams": 22.0,
+     "params": {"model": "robo"},
+     "descr": "Exemplo de peça articulada: base giratória, ombro, cotovelo, pulso e garra de dois dedos, ligados por pinos impressos à parte. "
+              "Abra em 🎛️ Mover e rotinas para arrastar cada articulação, gravar movimentos e vincular rotinas ao grupo inteiro ou a peças individuais."},
+    {"key": "articulated_boneco", "name": "Boneco articulado (exemplo)", "kind": "articulated", "size": [38.1, 28.9, 80.7], "grams": 12.0,
+     "params": {"model": "boneco"},
+     "descr": "Exemplo de personagem articulado com as proporções do blinknbrick: cabeça que gira, braços e pernas com pino. "
+              "Traz as rotinas Acenar, Andar e Não com a cabeça; mude as cores (inclusive a partir de uma foto) com 🎛️ Mover e rotinas."},
 ]
 
 
 async def seed(conn):
     for p in SYSTEM_PARTS:
         await conn.execute(
-            "INSERT INTO parts(owner_id,sys_key,name,descr,kind,params,size_mm,grams,visibility) VALUES(NULL,$1,$2,$3,$4,'{}'::jsonb,$5::jsonb,$6,'public') "
-            "ON CONFLICT(sys_key) DO UPDATE SET name=$2,descr=$3,kind=$4,size_mm=$5::jsonb,grams=$6,updated_at=now()",
-            p["key"], p["name"], p["descr"], p["kind"], json.dumps(p["size"]), p["grams"])
+            "INSERT INTO parts(owner_id,sys_key,name,descr,kind,params,size_mm,grams,visibility) VALUES(NULL,$1,$2,$3,$4,$7::jsonb,$5::jsonb,$6,'public') "
+            "ON CONFLICT(sys_key) DO UPDATE SET name=$2,descr=$3,kind=$4,params=$7::jsonb,size_mm=$5::jsonb,grams=$6,updated_at=now()",
+            p["key"], p["name"], p["descr"], p["kind"], json.dumps(p["size"]), p["grams"], json.dumps(p.get("params") or {}))
 
 
 # ---------- créditos ----------

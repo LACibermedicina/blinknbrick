@@ -1,5 +1,20 @@
 [
  {
+  "version": "0.10.0-alpha",
+  "date": "2026-12-27",
+  "title": "Peças articuladas com rotinas de movimento",
+  "items": [
+   "🦾 Novo tipo no 🛠️ Estúdio Paramétrico: peça articulada. Dois exemplos: braço robótico (giro da base, ombro, cotovelo, pulso e garra de dois dedos) e boneco articulado (cabeça, braços e pernas), que pode usar as cores de uma foto, analisada só no navegador.",
+   "🎛️ Mova cada articulação clicando na peça e arrastando no 3D, ou pelos controles deslizantes. Cada articulação tem seus limites.",
+   "⏺ Grave movimentos ao vivo ou 📌 por quadros-chave. Cada gravação vira uma rotina que você pode tocar, repetir, renomear e excluir.",
+   "🔗 Vincule cada rotina ao grupo inteiro ou só às peças que você escolher: várias rotinas vinculadas tocam juntas, cada uma movendo apenas as suas peças. Rotinas de exemplo: Acenar, Andar, Não com a cabeça, Pegar e soltar, Varredura e Abrir e fechar a garra.",
+   "🎞️ Vídeo (.webm) das rotinas vinculadas e 📸 pose escolhida para a miniatura, a Mesa de Montagem e os projetos.",
+   "🖨️ Para imprimir: ⬇️ Peças + pinos (.zip) traz cada peça com os furos e os pinos, que são impressos à parte (justos de um lado e com folga ajustável do outro), além de um LEIA-ME de montagem. ⬇️ STL único traz todas as peças lado a lado.",
+   "🧩 Os exemplos estão no acervo, em 🔎 Todas as peças. Suas peças articuladas guardam as rotinas: abra 🎛️ Mover e rotinas e use 💾 Salvar nesta peça.",
+   "🖼️ A área da foto do personagem não aparece mais vazia antes de você escolher uma foto."
+  ]
+ },
+ {
   "version": "0.9.2-alpha",
   "date": "2026-12-25",
   "title": "Miniaturas no seletor de peças custom",
