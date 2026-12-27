@@ -1,5 +1,13 @@
 [
  {
+  "version": "0.13.1-alpha",
+  "date": "2026-12-27",
+  "title": "Botão da mesa arrastável também no toque",
+  "items": [
+   "📱 No celular e no tablet, o botão Mesa de Montagem também pode ser arrastado com o dedo, sem a página rolar junto. Um toque curto continua mostrando ou ocultando a mesa."
+  ]
+ },
+ {
   "version": "0.13.0-alpha",
   "date": "2026-12-27",
   "title": "Botão da mesa arrastável e fechar janelas pelo ícone",
